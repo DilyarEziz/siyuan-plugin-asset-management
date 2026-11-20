@@ -250,6 +250,17 @@ function renderFallbackBlockMarkdown(asset, t) {
     return '**' + name + '** ｜ ' + statusLabel;
 }
 
+/**
+ * v3.0.0 数据库形态锚点渲染：仅资产名加粗（数据库列承担结构化信息与深链）。
+ * 哈希幂等机制保证 text ↔ database 切换时只做一次块内容重写，块 ID 不变。
+ */
+function renderDatabaseModeAnchorMarkdown(asset, t) {
+    const _t = typeof t === 'function' ? t : (key, fallback) => (fallback != null ? fallback : key);
+    void _t;
+    const name = escapeBlockText(asset && asset.name);
+    return '**' + name + '**';
+}
+
 // =====
 // 引擎
 // =====
@@ -979,6 +990,9 @@ function createNoteLinkEngine(deps) {
         const assets = Array.isArray(getAssets()) ? getAssets() : [];
         const domain = getDomain() || {};
         const today = todayISO();
+        // v3.0.0 索引数据库化：数据库形态下锚点行只保留资产名（结构化信息由
+        // database-index 引擎写入数据库列；详情列承担深链，锚文本仍为静态名）。
+        const databaseMode = settings.indexFormat === 'database';
         const stats = { appended: 0, updated: 0, unchanged: 0, deleted: 0 };
 
         // 1) 属性索引 + 批量验存（候选 = 实体 indexBlockId ∪ 属性打标块）。
@@ -1011,7 +1025,9 @@ function createNoteLinkEngine(deps) {
             if (!asset || !asset.id) continue;
             let markdown;
             try {
-                markdown = renderAssetBlockMarkdown(asset, { today: today, domain: domain, t: t });
+                markdown = databaseMode
+                    ? renderDatabaseModeAnchorMarkdown(asset, t)
+                    : renderAssetBlockMarkdown(asset, { today: today, domain: domain, t: t });
             } catch (error) {
                 safeLog('[note-link] render failed for asset ' + asset.id + ':', error && error.message);
                 markdown = renderFallbackBlockMarkdown(asset, t);
@@ -1428,6 +1444,7 @@ module.exports = {
     NOTE_LINK_DEBOUNCE_MS: NOTE_LINK_DEBOUNCE_MS,
     createNoteLinkEngine: createNoteLinkEngine,
     renderAssetBlockMarkdown: renderAssetBlockMarkdown,
+    renderDatabaseModeAnchorMarkdown: renderDatabaseModeAnchorMarkdown,
     renderHeaderMarkdown: renderHeaderMarkdown,
     renderFallbackBlockMarkdown: renderFallbackBlockMarkdown,
     blockIdFromAppendResult: blockIdFromAppendResult,

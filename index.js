@@ -1,10 +1,32 @@
 /* eslint-disable no-undef */
 /**
- * SiYuan 资产管理插件 v2.6.7 — 主模板（不带 IIFE）
+ * SiYuan 资产管理插件 v3.0.0 — 主模板（不带 IIFE）
  *
  * 通过 scripts/concat.js 把 api/*.js 拼接在顶部，生成单文件 index.js。
  *
- * 功能（v0.14.0 + v0.15-T6 + v0.16-T1 / T3 / T5 / T6 / T7 + v0.17-T1-β / T1-γ / T1-δ + v0.17-Hotfix-A + v0.17-T3-α / T3-β + v1.1.0 + v1.2.0 + v1.3.0 + v1.4.0 + v1.5.0 + v1.6.0 + v1.7.0 + v2.3.0 + v2.4.0 + v2.4.1 + v2.4.2 + v2.5.0 + v2.6.0 + v2.6.1 + v2.6.3 + v2.6.4 + v2.6.5 + v2.6.6 + v2.6.7）：
+ * 功能（v0.14.0 + v0.15-T6 + v0.16-T1 / T3 / T5 / T6 / T7 + v0.17-T1-β / T1-γ / T1-δ + v0.17-Hotfix-A + v0.17-T3-α / T3-β + v1.1.0 + v1.2.0 + v1.3.0 + v1.4.0 + v1.5.0 + v1.6.0 + v1.7.0 + v2.3.0 + v2.4.0 + v2.4.1 + v2.4.2 + v2.5.0 + v2.6.0 + v2.6.1 + v2.6.3 + v2.6.4 + v2.6.5 + v2.6.6 + v2.6.7 + v3.0.0）：
+ *
+ * v3.0.0（索引数据库化 —— 索引文档升级为思源数据库投影）：
+ *   - 新增 api/database-index.js：createDatabaseIndexEngine 在索引文档内维护思源
+ *       数据库（属性视图）作为索引投影——表格 + 画廊双视图，每个资产一行（绑定行），
+ *       结构化列（状态 / 类型 / 购入 / 到期 / 退役 / 日均 / 剩余 / 期望价 / 币种 /
+ *       标签 / 品牌 / 途径 / 封面 / 详情深链）由引擎单向写入
+ *   - 绑定行架构：数据库行绑定 note-link 引擎维护的锚点段落块
+ *       （/api/av/addAttributeViewBlocks srcs [{id, isDetached: false}]），
+ *       行 ID ≠ 锚块 ID，映射经 getAttributeViewItemIDsByBoundIDs 每轮重建零持久化；
+ *       锚块被删 → 行自动消失（内核行为），双链 / 块引用 / 点击拦截全链路零破坏
+ *   - 索引形态开关：settings.indexFormat（'text' | 'database'，默认 text），
+ *       设置页「笔记索引」卡片 segmented 切换，两形态共存可随时互切；
+ *       database 形态下锚点行缩短为仅资产名（哈希幂等一次重写，块 ID 不变）
+ *   - 列 keyID 持久化（settings.indexDbKeys）：建列显式生成合法 ID + 读回回写，
+ *       同步按 keyID 解析（列名匹配兜底）；主键列名保留内核默认「主键」，
+ *       用户可自行改名，引擎永不覆写列名；用户自加的列 / 视图 / 筛选不触碰
+ *   - 同步时机：插件加载（force 首轮刷新跨天投影）、_onDataCommitted 防抖、
+ *       跨天自动 force（日均 / 剩余随日期漂移）、设置页手动同步 / 修复
+ *   - mAsset 封面列承担资源引用保护（内核 3.8.10「清理未引用资源」已实测
+ *       扫描属性视图引用）；资源引用索引块继续保留双保险，稳定后另议去留
+ *   - 数据源架构不变：主数据仍是 petal 独立 JSON（事件溯源），数据库只是投影，
+ *       可随时全量重建；FORMAL_SCHEMA 零改动
  *
  * v2.6.7（保修文案区分 + 次数数字浅色 + 退役分割线贴边 + 备注富文本 + 详情卡可选中）：
  *   - 保修到期文案与订阅区分：实物保修档徽章由「今日到期 / N 天后到期」改为
@@ -607,8 +629,8 @@
  */
 
 // ============================================================
-// formal-v2 自动生成：11 个 api 模块 IIFE 内联
-// 源文件：algorithms / exchange-rate-api / utils / media / resource-index / assets / report / agent-actions / storage / note-link / icons
+// formal-v2 自动生成：12 个 api 模块 IIFE 内联
+// 源文件：algorithms / exchange-rate-api / utils / media / resource-index / assets / report / agent-actions / storage / note-link / database-index / icons
 // 构建脚本：scripts/concat.js
 // 注意：不要手动改这块，改完请重新跑 `node scripts/concat.js`
 // ============================================================
@@ -5738,6 +5760,7 @@ const FORMAL_BACKUP_SETTING_KEYS = Object.freeze([
     'customTagColors',
     'indexEnabled', 'indexNotebookId', 'indexDocPath', 'indexDocId',
     'indexAutoSync', 'indexIncludeCover',
+    'indexFormat', 'indexAvId', 'indexCarrierBlockId', 'indexDbKeys',
     'exchangeRateAutoRefresh',
     'rememberedFilters',
     'aiEnabled', 'aiPrivacyScope', 'aiIncludeFinancial', 'aiIncludeNotes', 'aiMaxAssets', 'aiLanguage',
@@ -6516,6 +6539,10 @@ function validateFormalBackupSettings(value, allowStorageMetadata) {
         indexDocId: normalized.indexDocId,
         indexAutoSync: normalized.indexAutoSync,
         indexIncludeCover: normalized.indexIncludeCover,
+        indexFormat: normalized.indexFormat,
+        indexAvId: normalized.indexAvId,
+        indexCarrierBlockId: normalized.indexCarrierBlockId,
+        indexDbKeys: cloneStorageSnapshot(normalized.indexDbKeys),
         exchangeRateAutoRefresh: normalized.exchangeRateAutoRefresh,
         rememberedFilters: cloneStorageSnapshot(normalized.rememberedFilters),
         aiEnabled: normalized.aiEnabled,
@@ -6678,6 +6705,10 @@ const DEFAULT_SETTINGS = Object.freeze(Object.assign({
     indexDocId: '',
     indexAutoSync: true,
     indexIncludeCover: false,
+    indexFormat: 'text',
+    indexAvId: '',
+    indexCarrierBlockId: '',
+    indexDbKeys: null,
     exchangeRateAutoRefresh: true,
     rememberedFilters: null,
 }, AGENT_DEFAULT_SETTINGS, {
@@ -7476,6 +7507,28 @@ function replaceFormalV2DomainFromBackup(snapshot) {
     };
 }
 
+const INDEX_DB_COLUMN_KEYS = Object.freeze([
+    'status', 'kind', 'acquiredOn', 'expiryOn', 'retiredOn',
+    'dailyCost', 'remaining', 'expectedPrice', 'currency',
+    'tags', 'brand', 'channel', 'cover', 'detail',
+]);
+
+function normalizeIndexDbKeys(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const validDocumentId = value => /^[0-9]{14}-[a-z0-9]{7}$/.test(String(value || '').trim())
+        ? String(value).trim() : null;
+    const normalized = {};
+    let any = false;
+    INDEX_DB_COLUMN_KEYS.forEach(key => {
+        const id = validDocumentId(raw[key]);
+        if (id) {
+            normalized[key] = id;
+            any = true;
+        }
+    });
+    return any ? normalized : null;
+}
+
 function normalizeSettings(raw) {
     if (!raw || typeof raw !== 'object') return Object.assign({}, DEFAULT_SETTINGS);
     const migrated = raw;
@@ -7520,6 +7573,10 @@ function normalizeSettings(raw) {
         indexDocId: validDocumentId(migrated.indexDocId) || '',
         indexAutoSync: migrated.indexAutoSync !== false,
         indexIncludeCover: migrated.indexIncludeCover === true,
+        indexFormat: migrated.indexFormat === 'database' ? 'database' : 'text',
+        indexAvId: validDocumentId(migrated.indexAvId) || '',
+        indexCarrierBlockId: validDocumentId(migrated.indexCarrierBlockId) || '',
+        indexDbKeys: normalizeIndexDbKeys(migrated.indexDbKeys),
         exchangeRateAutoRefresh: migrated.exchangeRateAutoRefresh !== false,
         rememberedFilters: normalizeRememberedFilters(migrated.rememberedFilters),
         ...normalizeAgentSettings(migrated),
@@ -7713,6 +7770,12 @@ function renderFallbackBlockMarkdown(asset, t) {
     const statusLabel = asset && asset.status === ASSET_STATUS.WISHLIST ? _t('statusWishlist', '种草')
         : (asset && asset.status === ASSET_STATUS.RETIRED ? _t('statusRetired', '退役') : _t('statusActive', '在役'));
     return '**' + name + '** ｜ ' + statusLabel;
+}
+function renderDatabaseModeAnchorMarkdown(asset, t) {
+    const _t = typeof t === 'function' ? t : (key, fallback) => (fallback != null ? fallback : key);
+    void _t;
+    const name = escapeBlockText(asset && asset.name);
+    return '**' + name + '**';
 }
 
 function createNoteLinkEngine(deps) {
@@ -8377,6 +8440,7 @@ async function ensureHeaderBlock(docId, timeText) {
         const assets = Array.isArray(getAssets()) ? getAssets() : [];
         const domain = getDomain() || {};
         const today = todayISO();
+        const databaseMode = settings.indexFormat === 'database';
         const stats = { appended: 0, updated: 0, unchanged: 0, deleted: 0 };
 
         const attrRows = await queryDocAttributes(docId);
@@ -8406,7 +8470,9 @@ async function ensureHeaderBlock(docId, timeText) {
             if (!asset || !asset.id) continue;
             let markdown;
             try {
-                markdown = renderAssetBlockMarkdown(asset, { today: today, domain: domain, t: t });
+                markdown = databaseMode
+                    ? renderDatabaseModeAnchorMarkdown(asset, t)
+                    : renderAssetBlockMarkdown(asset, { today: today, domain: domain, t: t });
             } catch (error) {
                 safeLog('[note-link] render failed for asset ' + asset.id + ':', error && error.message);
                 markdown = renderFallbackBlockMarkdown(asset, t);
@@ -8748,6 +8814,7 @@ async function listNotebooks() {
     NOTE_LINK_DEBOUNCE_MS: NOTE_LINK_DEBOUNCE_MS,
     createNoteLinkEngine: createNoteLinkEngine,
     renderAssetBlockMarkdown: renderAssetBlockMarkdown,
+    renderDatabaseModeAnchorMarkdown: renderDatabaseModeAnchorMarkdown,
     renderHeaderMarkdown: renderHeaderMarkdown,
     renderFallbackBlockMarkdown: renderFallbackBlockMarkdown,
     blockIdFromAppendResult: blockIdFromAppendResult,
@@ -8757,6 +8824,951 @@ async function listNotebooks() {
     sanitizeTagLabel: sanitizeTagLabel,
     fnv1aHash: fnv1aHash,
     formatSyncTime: formatSyncTime,};
+
+})();
+
+const __am_database_index = (function() {
+
+'use strict';
+
+const { todayISO } = __am_algos;
+const {
+    projectFormalAsset,
+    formalDailyAmountMinor,
+    FORMAL_ASSET_KIND,
+    ASSET_STATUS,
+} = __am_assets;
+
+const DB_INDEX_DEBOUNCE_MS = 2500;
+const DB_INDEX_OWNER_ATTR = 'custom-am-db-owner';
+const DB_INDEX_VERSION_ATTR = 'custom-am-db-version';
+const DB_INDEX_OWNER = 'siyuan-plugin-asset-management';
+const DB_INDEX_VERSION = '1';
+const DB_INDEX_SQL_CHUNK = 200;
+const DB_INDEX_CELL_CHUNK = 100;
+const DB_INDEX_RENDER_PAGE_SIZE = 200;
+const DB_INDEX_AV_ID_PATTERN = /^[0-9]{14}-[a-z0-9]{7}$/;
+const DB_INDEX_PLUGIN_NAME = 'siyuan-plugin-asset-management';
+const DB_INDEX_COLUMNS = Object.freeze([
+    { key: 'status', nameKey: 'dbColStatus', fallback: '状态', type: 'select' },
+    { key: 'kind', nameKey: 'dbColKind', fallback: '类型', type: 'select' },
+    { key: 'acquiredOn', nameKey: 'dbColAcquired', fallback: '购入日期', type: 'date' },
+    { key: 'expiryOn', nameKey: 'dbColExpiry', fallback: '到期日期', type: 'date' },
+    { key: 'retiredOn', nameKey: 'dbColRetired', fallback: '退役日期', type: 'date' },
+    { key: 'dailyCost', nameKey: 'dbColDaily', fallback: '日均', type: 'number' },
+    { key: 'remaining', nameKey: 'dbColRemaining', fallback: '剩余', type: 'number' },
+    { key: 'expectedPrice', nameKey: 'dbColExpected', fallback: '期望价', type: 'number' },
+    { key: 'currency', nameKey: 'dbColCurrency', fallback: '币种', type: 'select' },
+    { key: 'tags', nameKey: 'dbColTags', fallback: '标签', type: 'mSelect' },
+    { key: 'brand', nameKey: 'dbColBrand', fallback: '品牌', type: 'select' },
+    { key: 'channel', nameKey: 'dbColChannel', fallback: '途径', type: 'select' },
+    { key: 'cover', nameKey: 'dbColCover', fallback: '封面', type: 'mAsset' },
+    { key: 'detail', nameKey: 'dbColDetail', fallback: '详情', type: 'url' },
+]);
+
+const DB_INDEX_COLUMN_KEYS = Object.freeze(DB_INDEX_COLUMNS.map(spec => spec.key));
+
+function normalizeSiYuanId(value) {
+    const id = String(value == null ? '' : value).trim();
+    return DB_INDEX_AV_ID_PATTERN.test(id) ? id : null;
+}
+function generateSiYuanStyleId() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const stamp = '' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate())
+        + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz';
+    let rand = '';
+    for (let i = 0; i < 7; i++) rand += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+    return stamp + '-' + rand;
+}
+function quoteSqlString(value) {
+    return "'" + String(value == null ? '' : value).replace(/'/g, "''") + "'";
+}
+
+function quoteIdList(ids) {
+    return ids.map(id => "'" + id + "'").join(',');
+}
+function ymdToLocalMidnightMs(value) {
+    const text = String(value == null ? '' : value).trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (!match) return null;
+    const ms = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
+    return Number.isFinite(ms) ? ms : null;
+}
+function minorToMajorNumber(amountMinor) {
+    const minor = Number(amountMinor);
+    if (!Number.isSafeInteger(minor) || minor <= 0) return null;
+    return Math.round(minor) / 100;
+}
+
+function chunkArray(list, size) {
+    const source = Array.isArray(list) ? list : [];
+    const chunks = [];
+    for (let start = 0; start < source.length; start += size) {
+        chunks.push(source.slice(start, start + size));
+    }
+    return chunks;
+}
+function sanitizeCellText(value) {
+    return String(value == null ? '' : value).replace(/[\r\n]+/g, ' ').trim();
+}
+
+let engineFetcher = null;
+
+function getFetch(options) {
+    if (options && typeof options.fetch === 'function') return options.fetch;
+    if (typeof engineFetcher === 'function') return engineFetcher;
+    if (typeof fetch === 'function') return fetch;
+    throw new Error('Fetch is unavailable');
+}
+
+async function callApi(path, body, options) {
+    let response;
+    try {
+        response = await getFetch(options)(path, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+        });
+    } catch (cause) {
+        const error = new Error((cause && cause.message) || 'SiYuan API network request failed');
+        error.kind = 'network';
+        throw error;
+    }
+    if (!response || !response.ok) {
+        const error = new Error('SiYuan API HTTP ' + ((response && response.status) || 0));
+        error.kind = 'http';
+        error.httpStatus = (response && response.status) || 0;
+        throw error;
+    }
+    let payload;
+    try { payload = await response.json(); }
+    catch (cause) {
+        const error = new Error('SiYuan API returned invalid JSON');
+        error.kind = 'response';
+        throw error;
+    }
+    if (!payload || payload.code !== 0) {
+        const error = new Error((payload && payload.msg) || 'SiYuan API request failed');
+        error.kind = 'api';
+        error.apiCode = payload && payload.code;
+        error.apiMessage = String((payload && payload.msg) || '');
+        throw error;
+    }
+    return payload.data;
+}
+
+async function sqlQuery(stmt, options) {
+    const data = await callApi('/api/query/sql', { stmt: stmt }, options);
+    if (!Array.isArray(data)) {
+        const error = new Error('SiYuan SQL API returned an invalid response');
+        error.kind = 'response';
+        throw error;
+    }
+    return data;
+}
+function extractAvIdFromKramdown(kramdown) {
+    const marker = 'data-av-id="';
+    const text = String(kramdown || '');
+    const start = text.indexOf(marker);
+    if (start < 0) return null;
+    const rest = text.slice(start + marker.length);
+    const end = rest.indexOf('"');
+    return end > 0 ? normalizeSiYuanId(rest.slice(0, end)) : null;
+}
+async function renderAllRows(avId, options) {
+    const rows = [];
+    let columns = [];
+    let views = [];
+    let viewID = null;
+    let rowCount = 0;
+    for (let page = 1; page <= 50; page++) {
+        const data = await callApi('/api/av/renderAttributeView', {
+            id: avId, page: page, pageSize: DB_INDEX_RENDER_PAGE_SIZE,
+        }, options);
+        const payload = data && typeof data === 'object' ? data : {};
+        const view = payload.view && typeof payload.view === 'object' ? payload.view : {};
+        if (Array.isArray(view.columns)) columns = view.columns;
+        views = Array.isArray(payload.views) ? payload.views : views;
+        viewID = payload.viewID || viewID;
+        const pageRows = Array.isArray(view.rows) ? view.rows : [];
+        rowCount = Number(view.rowCount) || 0;
+        rows.push.apply(rows, pageRows);
+        if (rows.length >= rowCount || pageRows.length === 0) break;
+    }
+    return { columns: columns, rows: rows, views: views, viewID: viewID, rowCount: rowCount };
+}
+function comparableCellValue(cellValue, type) {
+    const value = cellValue && typeof cellValue === 'object' ? cellValue : {};
+    if (type === 'select' || type === 'mSelect') {
+        const list = Array.isArray(value.mSelect) ? value.mSelect : [];
+        return list.map(option => sanitizeCellText(option && option.content)).filter(Boolean).sort().join('\u0001');
+    }
+    if (type === 'mAsset') {
+        const list = Array.isArray(value.mAsset) ? value.mAsset : [];
+        return list.map(item => String((item && item.content) || '').trim()).filter(Boolean).sort().join('\u0001');
+    }
+    if (type === 'date') {
+        const date = value.date && typeof value.date === 'object' ? value.date : {};
+        return date.isNotEmpty === true && Number(date.content) > 0 ? String(Number(date.content)) : '';
+    }
+    if (type === 'number') {
+        const number = value.number && typeof value.number === 'object' ? value.number : {};
+        return number.isNotEmpty === true && Number.isFinite(Number(number.content))
+            ? String(Number(number.content)) : '';
+    }
+    if (type === 'url') {
+        const url = value.url && typeof value.url === 'object' ? value.url : {};
+        return String(url.content || '').trim();
+    }
+    return '';
+}
+function buildTypedValue(type, desired) {
+    if (type === 'select' || type === 'mSelect') {
+        const list = Array.isArray(desired) ? desired.filter(Boolean) : [];
+        return { type: type, mSelect: list.map(label => ({ content: sanitizeCellText(label) })) };
+    }
+    if (type === 'mAsset') {
+        const list = Array.isArray(desired) ? desired.filter(Boolean) : [];
+        return { type: 'mAsset', mAsset: list.map(item => ({ content: String(item.path || ''), name: sanitizeCellText(item.name || '') })) };
+    }
+    if (type === 'date') {
+        const ms = Number(desired);
+        return Number.isFinite(ms) && ms > 0
+            ? { type: 'date', date: { content: ms, isNotEmpty: true } }
+            : { type: 'date', date: { content: 0, isNotEmpty: false } };
+    }
+    if (type === 'number') {
+        const num = Number(desired);
+        return Number.isFinite(num) && num > 0
+            ? { type: 'number', number: { content: num, isNotEmpty: true } }
+            : { type: 'number', number: { content: 0, isNotEmpty: false } };
+    }
+    if (type === 'url') {
+        return { type: 'url', url: { content: sanitizeCellText(desired) } };
+    }
+    return null;
+}
+
+function tagLabelMap(tags) {
+    return new Map((Array.isArray(tags) ? tags : []).map(tag => [tag && tag.id, String(tag && tag.label || '').trim()]));
+}
+function dimensionLabelMap(dimensions) {
+    const wrapper = dimensions && typeof dimensions === 'object' ? dimensions : {};
+    const entries = (Array.isArray(wrapper.brands) ? wrapper.brands : [])
+        .concat(Array.isArray(wrapper.channels) ? wrapper.channels : []);
+    return new Map(entries.map(entry => [entry && entry.id, String(entry && entry.label || '').trim()]));
+}
+
+function directoryRefLabel(map, id) {
+    if (id == null) return null;
+    const key = String(id);
+    const label = map.get(key);
+    return label ? sanitizeCellText(label) : null;
+}
+function buildDesiredCells(asset, ctx) {
+    const context = ctx || {};
+    const t = typeof context.t === 'function' ? context.t : (key, fallback) => (fallback != null ? fallback : key);
+    const domain = context.domain || {};
+    const today = context.today || todayISO();
+    const keyIds = context.keyIds || {};
+    const cells = [];
+
+    const specByKey = new Map(DB_INDEX_COLUMNS.map(spec => [spec.key, spec]));
+    function push(key, desired) {
+        const spec = specByKey.get(key);
+        const keyId = keyIds[key];
+        if (!spec || !keyId || desired === undefined) return;
+        const value = buildTypedValue(spec.type, desired);
+        if (value) cells.push({ key: key, keyId: keyId, type: spec.type, value: value });
+    }
+
+    const status = asset && asset.status;
+    const statusLabel = status === ASSET_STATUS.WISHLIST ? t('statusWishlist', '种草')
+        : (status === ASSET_STATUS.RETIRED ? t('statusRetired', '退役') : t('statusActive', '在役'));
+    push('status', [statusLabel]);
+    push('kind', [t('formalKind' + String(asset && asset.kind), String(asset && asset.kind))]);
+
+    const isWishlist = status === ASSET_STATUS.WISHLIST;
+    if (!isWishlist && asset.acquiredOn) {
+        const acquiredMs = ymdToLocalMidnightMs(asset.acquiredOn);
+        if (acquiredMs != null) push('acquiredOn', acquiredMs);
+    }
+
+    const allFinancialEvents = Array.isArray(domain.financialEvents) ? domain.financialEvents : [];
+    const allPeriods = Array.isArray(domain.subscriptionPeriods) ? domain.subscriptionPeriods : [];
+    const allPrepaidTransactions = Array.isArray(domain.prepaidTransactions) ? domain.prepaidTransactions : [];
+    let projection = null;
+    if (!isWishlist) {
+        const assetFinancialEvents = allFinancialEvents.filter(event => event && event.assetId === asset.id);
+        try {
+            projection = projectFormalAsset(asset, {
+                financialEvents: assetFinancialEvents,
+                subscriptionPeriods: allPeriods.filter(period => period && period.assetId === asset.id),
+                prepaidTransactions: allPrepaidTransactions.filter(record => record && record.assetId === asset.id),
+            }, today);
+        } catch (error) {
+            try { console.warn('[AssetManagement][databaseIndex] projection failed for asset', asset && asset.id, ':', error && error.message); } catch (e) {}
+            projection = null;
+        }
+    }
+
+    if (!isWishlist && projection && projection.expiryOn) {
+        const expiryMs = ymdToLocalMidnightMs(projection.expiryOn);
+        if (expiryMs != null) push('expiryOn', expiryMs);
+    }
+    if (status === ASSET_STATUS.RETIRED && typeof asset.statusChangedOn === 'string') {
+        const retiredMs = ymdToLocalMidnightMs(asset.statusChangedOn);
+        if (retiredMs != null) push('retiredOn', retiredMs);
+    }
+    if (!isWishlist && projection && projection.financials) {
+        try {
+            const daily = formalDailyAmountMinor({
+                kind: asset.kind,
+                acquiredOn: asset.acquiredOn || today,
+                cashNetAmountMinor: Number(projection.financials.netAmountMinor) || 0,
+                referenceDate: today,
+                subscription: projection.subscription,
+                financialEvents: assetFinancialEvents,
+            });
+            if (daily && Number.isSafeInteger(daily.amountMinor) && daily.amountMinor > 0) {
+                push('dailyCost', minorToMajorNumber(daily.amountMinor));
+            }
+        } catch (error) { /* 投影失败时日均留空，其余列继续。 */ }
+    }
+    if (projection && projection.prepaid) {
+        if (projection.prepaid.dimension === 'count' && Number(projection.prepaid.remainingCount) > 0) {
+            push('remaining', Number(projection.prepaid.remainingCount));
+        } else if (projection.prepaid.dimension === 'amount'
+            && Number.isSafeInteger(Number(projection.prepaid.balanceAmountMinor))
+            && Number(projection.prepaid.balanceAmountMinor) > 0) {
+            push('remaining', minorToMajorNumber(projection.prepaid.balanceAmountMinor));
+        }
+    }
+    if (isWishlist && asset.wishlist
+        && Number.isSafeInteger(asset.wishlist.expectedAmountMinor)
+        && asset.wishlist.expectedAmountMinor > 0) {
+        push('expectedPrice', minorToMajorNumber(asset.wishlist.expectedAmountMinor));
+    }
+    push('currency', [sanitizeCellText(asset.currency || 'CNY')]);
+
+    const labels = tagLabelMap(domain.tags);
+    const tagLabels = (Array.isArray(asset.tagIds) ? asset.tagIds : [])
+        .map(id => sanitizeCellText(labels.get(id)))
+        .filter(Boolean);
+    if (tagLabels.length) push('tags', tagLabels);
+
+    const directoryLabels = dimensionLabelMap(domain.dimensions);
+    if (asset.brandId != null) {
+        const brandLabel = directoryRefLabel(directoryLabels, asset.brandId);
+        if (brandLabel) push('brand', [brandLabel]);
+    }
+    if (asset.channelId != null) {
+        const channelLabel = directoryRefLabel(directoryLabels, asset.channelId);
+        if (channelLabel) push('channel', [channelLabel]);
+    }
+
+    const cover = asset && asset.cover;
+    if (cover && (cover.kind === 'upload' || cover.kind === 'workspaceAsset') && cover.assetPath) {
+        push('cover', [{ path: String(cover.assetPath), name: String(asset.name || '') }]);
+    }
+
+    push('detail', 'siyuan://plugins/' + DB_INDEX_PLUGIN_NAME + '/asset?id='
+        + encodeURIComponent(String(asset && asset.id || '')));
+
+    return cells;
+}
+
+function createDatabaseIndexEngine(deps) {
+    const d = deps || {};
+    const getSettings = typeof d.getSettings === 'function' ? d.getSettings : () => ({});
+    const saveSettings = typeof d.saveSettings === 'function' ? d.saveSettings : () => Promise.resolve(false);
+    const getAssets = typeof d.getAssets === 'function' ? d.getAssets : () => [];
+    const getDomain = typeof d.getDomain === 'function' ? d.getDomain : () => ({});
+    const getAssetAnchorBlockId = typeof d.getAssetAnchorBlockId === 'function'
+        ? d.getAssetAnchorBlockId : () => Promise.resolve(null);
+    if (typeof d.fetcher === 'function') engineFetcher = d.fetcher;
+    const t = typeof d.t === 'function' ? d.t : (key, fallback) => (fallback != null ? fallback : key);
+    const log = typeof d.log === 'function' ? d.log : function () {
+        try { console.warn.apply(console, ['[AssetManagement][databaseIndex]'].concat([].slice.call(arguments))); } catch (e) {}
+    };
+    const debounceMs = Number.isFinite(d.debounceMs) && d.debounceMs >= 0 ? d.debounceMs : DB_INDEX_DEBOUNCE_MS;
+
+    const state = {
+        timer: null, syncing: false, disposed: false,
+        lastSyncAt: null, lastError: null, lastCellSyncDate: null, rowCount: 0,
+    };
+
+    function safeLog() {
+        try { log.apply(null, [].slice.call(arguments)); } catch (e) {}
+    }
+
+    function persistedKeyIds(settings) {
+        const source = settings && typeof settings.indexDbKeys === 'object' && settings.indexDbKeys
+            ? settings.indexDbKeys : {};
+        const resolved = {};
+        DB_INDEX_COLUMN_KEYS.forEach(key => {
+            const id = normalizeSiYuanId(source[key]);
+            if (id) resolved[key] = id;
+        });
+        return resolved;
+    }
+function resolveColumnKeys(columns, settings) {
+        const byId = new Map((Array.isArray(columns) ? columns : [])
+            .filter(column => column && column.id).map(column => [String(column.id), column]));
+        const byName = new Map((Array.isArray(columns) ? columns : [])
+            .filter(column => column && column.name).map(column => [String(column.name), column]));
+        const keyIds = {};
+        const missingKeys = [];
+        const persisted = persistedKeyIds(settings);
+        DB_INDEX_COLUMNS.forEach(spec => {
+            let column = byId.get(String(persisted[spec.key] || ''));
+            if (!column) column = byName.get(t(spec.nameKey, spec.fallback));
+            if (column && column.id) keyIds[spec.key] = String(column.id);
+            else missingKeys.push(spec.key);
+        });
+        return { keyIds: keyIds, missingKeys: missingKeys };
+    }
+
+async function findOwnedCarrierBlock(docId, options) {
+        const rows = await sqlQuery('SELECT block_id FROM attributes WHERE name = '
+            + quoteSqlString(DB_INDEX_OWNER_ATTR) + ' AND value = ' + quoteSqlString(DB_INDEX_OWNER)
+            + ' AND root_id = ' + quoteSqlString(docId), options);
+        for (let i = 0; i < rows.length; i++) {
+            const blockId = normalizeSiYuanId(rows[i] && rows[i].block_id);
+            if (!blockId) continue;
+            const blockRows = await sqlQuery('SELECT id, type, root_id FROM blocks WHERE id = '
+                + quoteSqlString(blockId), options);
+            const row = blockRows[0];
+            if (row && String(row.type || '') === 'av' && normalizeSiYuanId(row.root_id) === docId) return blockId;
+        }
+        return null;
+    }
+async function verifyCarrierBlock(carrierBlockId, avId, options) {
+        const id = normalizeSiYuanId(carrierBlockId);
+        const expectedAvId = normalizeSiYuanId(avId);
+        if (!id || !expectedAvId) return false;
+        try {
+            const data = await callApi('/api/block/getBlockKramdown', { id: id }, options);
+            const kramdown = String((data && data.kramdown) || '');
+            if (kramdown.indexOf('data-type="NodeAttributeView"') < 0) return false;
+            return extractAvIdFromKramdown(kramdown) === expectedAvId;
+        } catch (error) {
+            safeLog('verifyCarrierBlock failed:', error && error.message);
+            return false;
+        }
+    }
+async function createDatabase(docId, options) {
+        const append = await callApi('/api/block/appendBlock', {
+            dataType: 'dom',
+            data: '<div data-type="NodeAttributeView" data-av-type="table"></div>',
+            parentID: docId,
+        }, options);
+        const transactions = Array.isArray(append) ? append : [];
+        let carrierBlockId = null;
+        transactions.forEach(transaction => {
+            const operations = transaction && Array.isArray(transaction.doOperations) ? transaction.doOperations : [];
+            operations.forEach(operation => {
+                const id = normalizeSiYuanId(operation && operation.id);
+                if (!carrierBlockId && id) carrierBlockId = id;
+            });
+        });
+        if (!carrierBlockId) throw new Error('appendBlock returned no carrier block id');
+
+        const kramdownData = await callApi('/api/block/getBlockKramdown', { id: carrierBlockId }, options);
+        const avId = extractAvIdFromKramdown(kramdownData && kramdownData.kramdown);
+        if (!avId) throw new Error('carrier block kramdown has no av id');
+
+        await callApi('/api/av/renderAttributeView', { id: avId }, options);
+
+        const avData = await callApi('/api/av/getAttributeView', { id: avId }, options);
+        const defaultKeys = (((avData || {}).av || {}).keyValues || [])
+            .map(wrapper => wrapper && wrapper.key)
+            .filter(key => key && key.id && key.type !== 'block');
+        for (let i = 0; i < defaultKeys.length; i++) {
+            try {
+                await callApi('/api/av/removeAttributeViewKey', { avID: avId, keyID: defaultKeys[i].id }, options);
+            } catch (error) {
+                safeLog('remove default key failed:', defaultKeys[i].name, error && error.message);
+            }
+        }
+
+        const keyIds = {};
+        let previousKeyID = '';
+        const avAfterDefaults = await callApi('/api/av/getAttributeView', { id: avId }, options);
+        const primaryKey = ((((avAfterDefaults || {}).av || {}).keyValues || [])
+            .map(wrapper => wrapper && wrapper.key)
+            .find(key => key && key.type === 'block')) || null;
+        previousKeyID = primaryKey && primaryKey.id ? String(primaryKey.id) : '';
+        for (let i = 0; i < DB_INDEX_COLUMNS.length; i++) {
+            const spec = DB_INDEX_COLUMNS[i];
+            const keyID = generateSiYuanStyleId();
+            try {
+                await callApi('/api/av/addAttributeViewKey', {
+                    avID: avId, keyID: keyID, keyName: t(spec.nameKey, spec.fallback),
+                    keyType: spec.type, keyIcon: '', previousKeyID: previousKeyID,
+                }, options);
+            } catch (error) {
+                safeLog('add column failed:', spec.key, error && error.message);
+                continue;
+            }
+            const avAfterAdd = await callApi('/api/av/getAttributeView', { id: avId }, options);
+            const addedKey = ((((avAfterAdd || {}).av || {}).keyValues || [])
+                .map(wrapper => wrapper && wrapper.key)
+                .find(key => key && key.name === t(spec.nameKey, spec.fallback))) || null;
+            const actualId = addedKey && addedKey.id ? String(addedKey.id) : keyID;
+            keyIds[spec.key] = actualId;
+            previousKeyID = actualId;
+        }
+
+        const attrs = {};
+        attrs[DB_INDEX_OWNER_ATTR] = DB_INDEX_OWNER;
+        attrs[DB_INDEX_VERSION_ATTR] = DB_INDEX_VERSION;
+        try { await callApi('/api/attr/setBlockAttrs', { id: carrierBlockId, attrs: attrs }, options); }
+        catch (error) { safeLog('carrier ownership attrs failed:', error && error.message); }
+
+        try {
+            const rendered = await renderAllRows(avId, options);
+            const hasGallery = (rendered.views || []).some(view => view && view.type === 'gallery');
+            if (!hasGallery && rendered.viewID) {
+                await callApi('/api/transactions', {
+                    transactions: [{ doOperations: [{
+                        action: 'addAttrViewView', avID: avId, blockID: carrierBlockId,
+                        viewID: rendered.viewID, name: t('dbViewGallery', '画廊'), layout: 'gallery',
+                    }] }],
+                    reqId: Date.now(),
+                }, options);
+            }
+        } catch (error) {
+            safeLog('gallery view creation failed (non-fatal):', error && error.message);
+        }
+
+        return { avId: avId, carrierBlockId: carrierBlockId, keyIds: keyIds };
+    }
+async function ensureDatabase(docId, options, force) {
+        const settings = getSettings() || {};
+        let avId = normalizeSiYuanId(settings.indexAvId);
+        let carrierBlockId = normalizeSiYuanId(settings.indexCarrierBlockId);
+        let created = false;
+
+        let rendered = null;
+        if (avId && carrierBlockId
+            && await verifyCarrierBlock(carrierBlockId, avId, options)) {
+            try { rendered = await renderAllRows(avId, options); }
+            catch (error) { rendered = null; }
+        }
+        if (!rendered) {
+            const adopted = await findOwnedCarrierBlock(docId, options).catch(() => null);
+            if (adopted) {
+                carrierBlockId = adopted;
+                const kramdownData = await callApi('/api/block/getBlockKramdown', { id: adopted }, options);
+                avId = extractAvIdFromKramdown(kramdownData && kramdownData.kramdown);
+                if (avId) {
+                    try { rendered = await renderAllRows(avId, options); }
+                    catch (error) { rendered = null; }
+                }
+            }
+            if (!rendered) {
+                const built = await createDatabase(docId, options);
+                avId = built.avId;
+                carrierBlockId = built.carrierBlockId;
+                created = true;
+                rendered = await renderAllRows(avId, options);
+                await saveSettings({
+                    indexAvId: avId,
+                    indexCarrierBlockId: carrierBlockId,
+                    indexDbKeys: built.keyIds,
+                });
+                settings.indexAvId = avId;
+                settings.indexCarrierBlockId = carrierBlockId;
+                settings.indexDbKeys = built.keyIds;
+            }
+        }
+
+        const resolved = resolveColumnKeys(rendered.columns, settings);
+        if (resolved.missingKeys.length && (created || force)) {
+            const avData = await callApi('/api/av/getAttributeView', { id: avId }, options);
+            const allKeys = (((avData || {}).av || {}).keyValues || []).map(wrapper => wrapper && wrapper.key).filter(Boolean);
+            const blockKey = allKeys.find(key => key.type === 'block') || null;
+            let previousKeyID = allKeys.length && allKeys[allKeys.length - 1] && allKeys[allKeys.length - 1].id
+                ? String(allKeys[allKeys.length - 1].id) : (blockKey ? String(blockKey.id) : '');
+            const specByKey = new Map(DB_INDEX_COLUMNS.map(spec => [spec.key, spec]));
+            for (let i = 0; i < resolved.missingKeys.length; i++) {
+                const spec = specByKey.get(resolved.missingKeys[i]);
+                if (!spec) continue;
+                const keyID = generateSiYuanStyleId();
+                try {
+                    await callApi('/api/av/addAttributeViewKey', {
+                        avID: avId, keyID: keyID, keyName: t(spec.nameKey, spec.fallback),
+                        keyType: spec.type, keyIcon: '', previousKeyID: previousKeyID,
+                    }, options);
+                } catch (error) {
+                    safeLog('re-add column failed:', spec.key, error && error.message);
+                    continue;
+                }
+                const avAfterAdd = await callApi('/api/av/getAttributeView', { id: avId }, options);
+                const addedKey = ((((avAfterAdd || {}).av || {}).keyValues || [])
+                    .map(wrapper => wrapper && wrapper.key)
+                    .find(key => key && key.name === t(spec.nameKey, spec.fallback))) || null;
+                const actualId = addedKey && addedKey.id ? String(addedKey.id) : keyID;
+                resolved.keyIds[spec.key] = actualId;
+                previousKeyID = actualId;
+            }
+            const nextPersisted = persistedKeyIds(settings);
+            DB_INDEX_COLUMN_KEYS.forEach(key => {
+                if (resolved.keyIds[key]) nextPersisted[key] = resolved.keyIds[key];
+            });
+            await saveSettings({ indexDbKeys: nextPersisted });
+            settings.indexDbKeys = nextPersisted;
+            rendered = await renderAllRows(avId, options);
+            resolved.keyIds = resolveColumnKeys(rendered.columns, { indexDbKeys: nextPersisted }).keyIds;
+        }
+        return { avId: avId, carrierBlockId: carrierBlockId, keyIds: resolved.keyIds, rendered: rendered, created: created };
+    }
+
+async function queryLiveBlockIds(ids, docId, options) {
+        const live = new Set();
+        const chunks = chunkArray(ids, DB_INDEX_SQL_CHUNK);
+        for (let i = 0; i < chunks.length; i++) {
+            const rows = await sqlQuery('SELECT id FROM blocks WHERE root_id = ' + quoteSqlString(docId)
+                + ' AND id IN (' + quoteIdList(chunks[i]) + ')', options);
+            rows.forEach(row => { if (row && row.id) live.add(String(row.id)); });
+        }
+        return live;
+    }
+async function queryBoundItemMap(avId, anchorIds, options) {
+        const map = new Map();
+        const chunks = chunkArray(anchorIds, DB_INDEX_SQL_CHUNK);
+        for (let i = 0; i < chunks.length; i++) {
+            const data = await callApi('/api/av/getAttributeViewItemIDsByBoundIDs', {
+                avID: avId, blockIDs: chunks[i],
+            }, options);
+            const payload = data && typeof data === 'object' ? data : {};
+            Object.keys(payload).forEach(blockId => {
+                const rowId = normalizeSiYuanId(payload[blockId]);
+                if (rowId) map.set(String(blockId), rowId);
+            });
+        }
+        return map;
+    }
+async function addBoundRows(avId, anchorIds, options) {
+        const srcs = anchorIds.map(id => ({ id: id, isDetached: false }));
+        try {
+            await callApi('/api/av/addAttributeViewBlocks', { avID: avId, srcs: srcs }, options);
+            return anchorIds;
+        } catch (error) {
+            safeLog('batch addBoundRows failed, fallback to per-row:', error && error.message);
+        }
+        const added = [];
+        for (let i = 0; i < anchorIds.length; i++) {
+            try {
+                await callApi('/api/av/addAttributeViewBlocks', {
+                    avID: avId, srcs: [{ id: anchorIds[i], isDetached: false }],
+                }, options);
+                added.push(anchorIds[i]);
+            } catch (rowError) {
+                safeLog('addBoundRows failed for', anchorIds[i], rowError && rowError.message);
+            }
+        }
+        return added;
+    }
+async function removeOrphanRows(rendered, liveAnchorIds, docId, options) {
+        const rows = Array.isArray(rendered.rows) ? rendered.rows : [];
+        const anchorSet = new Set(liveAnchorIds);
+        const candidates = [];
+        rows.forEach(row => {
+            if (!row || !row.id) return;
+            const blockCell = (Array.isArray(row.cells) ? row.cells : [])
+                .map(cell => cell && cell.value)
+                .find(value => value && value.type === 'block' && value.block && value.block.id);
+            const boundBlockId = blockCell ? normalizeSiYuanId(blockCell.block.id) : null;
+            if (!boundBlockId || anchorSet.has(boundBlockId)) return;
+            candidates.push({ rowId: String(row.id), boundBlockId: boundBlockId });
+        });
+        if (!candidates.length) return 0;
+        const liveUnknown = await queryLiveBlockIds(candidates.map(item => item.boundBlockId), docId, options);
+        const orphanRowIds = candidates.filter(item => !liveUnknown.has(item.boundBlockId))
+            .map(item => item.rowId);
+        for (let start = 0; start < orphanRowIds.length; start += DB_INDEX_SQL_CHUNK) {
+            try {
+                await callApi('/api/av/removeAttributeViewBlocks', {
+                    avID: rendered.avId, srcIDs: orphanRowIds.slice(start, start + DB_INDEX_SQL_CHUNK),
+                }, options);
+            } catch (error) {
+                safeLog('removeOrphanRows failed:', error && error.message);
+            }
+        }
+        return orphanRowIds.length;
+    }
+
+    function rowCellMap(row) {
+        const map = new Map();
+        (Array.isArray(row && row.cells) ? row.cells : []).forEach(cell => {
+            if (cell && cell.value && cell.value.keyID) map.set(String(cell.value.keyID), cell.value);
+        });
+        return map;
+    }
+
+    async function writeCellUpdates(avId, updates, options) {
+        let written = 0;
+        const chunks = chunkArray(updates, DB_INDEX_CELL_CHUNK);
+        for (let i = 0; i < chunks.length; i++) {
+            try {
+                await callApi('/api/av/batchSetAttributeViewBlockAttrs', {
+                    avID: avId, values: chunks[i].map(update => ({
+                        itemID: update.itemID, keyID: update.keyId, value: update.value,
+                    })),
+                }, options);
+                written += chunks[i].length;
+            } catch (error) {
+                safeLog('batch cell write failed:', error && error.message);
+            }
+        }
+        return written;
+    }
+
+    async function runSync(options) {
+        const opts = options || {};
+        const settings = getSettings() || {};
+        if (settings.indexEnabled !== true) return { ok: true, skipped: 'disabled' };
+        if (settings.indexFormat !== 'database') return { ok: true, skipped: 'textMode' };
+        if (!opts.manual && settings.indexAutoSync === false) return { ok: true, skipped: 'autoSyncDisabled' };
+        const docId = normalizeSiYuanId(settings.indexDocId);
+        if (!docId) return { ok: true, skipped: 'unconfigured' };
+
+        let docLive = false;
+        let docProbeError = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                await callApi('/api/block/getBlockInfo', { id: docId });
+                docLive = true;
+                break;
+            } catch (error) {
+                docProbeError = error;
+                if (error && error.kind === 'api' && error.apiCode === 3) {
+                    await new Promise(resolve => setTimeout(resolve, 900));
+                    continue;
+                }
+                if (attempt === 0) {
+                    await new Promise(resolve => setTimeout(resolve, 900));
+                    continue;
+                }
+            }
+        }
+        if (!docLive) {
+            const error = docProbeError;
+            safeLog('index document probe failed:', String((error && error.message) || error),
+                'kind:', error && error.kind, 'apiCode:', error && error.apiCode);
+            if (error && error.kind === 'api' && error.apiCode === 3) {
+                return { ok: false, state: 'indexing', error: 'kernel is still indexing' };
+            }
+            return { ok: false, state: 'missing', error: 'index document is missing' };
+        }
+
+        const today = todayISO();
+        const force = opts.force === true || state.lastCellSyncDate !== today;
+
+        const ensured = await ensureDatabase(docId, null, force);
+        const avId = ensured.avId;
+        state.rowCount = ensured.rendered.rowCount || 0;
+
+        const assets = (Array.isArray(getAssets()) ? getAssets() : [])
+            .filter(asset => asset && asset.id && /^[0-9a-z-]+$/.test(String(asset.id)));
+        const anchorByAssetId = new Map();
+        for (let i = 0; i < assets.length; i++) {
+            const asset = assets[i];
+            let anchorId = normalizeSiYuanId(asset.indexBlockId);
+            if (!anchorId) {
+                try { anchorId = normalizeSiYuanId(await getAssetAnchorBlockId(asset)); }
+                catch (error) { anchorId = null; }
+            }
+            if (anchorId) anchorByAssetId.set(String(asset.id), anchorId);
+        }
+        const allAnchorIds = Array.from(new Set(Array.from(anchorByAssetId.values())));
+        const liveAnchorIds = await queryLiveBlockIds(allAnchorIds, docId, null);
+        const liveAnchorByAssetId = new Map();
+        anchorByAssetId.forEach((anchorId, assetId) => {
+            if (liveAnchorIds.has(anchorId)) liveAnchorByAssetId.set(assetId, anchorId);
+        });
+
+        let boundMap = await queryBoundItemMap(avId, Array.from(liveAnchorIds), null);
+        const missingAnchorIds = Array.from(liveAnchorIds).filter(anchorId => !boundMap.has(anchorId));
+        if (missingAnchorIds.length) {
+            await addBoundRows(avId, missingAnchorIds, null);
+            boundMap = await queryBoundItemMap(avId, Array.from(liveAnchorIds), null);
+        }
+
+        const rendered = await renderAllRows(avId, null);
+        state.rowCount = rendered.rowCount || 0;
+        rendered.avId = avId;
+        const removedOrphans = await removeOrphanRows(rendered, Array.from(liveAnchorIds), docId, null);
+
+        const domain = getDomain() || {};
+        const rowByRowId = new Map((rendered.rows || []).map(row => [String(row.id), row]));
+        const updates = [];
+        let compared = 0;
+        liveAnchorByAssetId.forEach((anchorId, assetId) => {
+            const rowId = boundMap.get(anchorId);
+            const row = rowByRowId.get(rowId);
+            if (!row) return;
+            const asset = assets.find(item => String(item.id) === assetId);
+            if (!asset) return;
+            const desired = buildDesiredCells(asset, {
+                today: today, domain: domain, t: t, keyIds: ensured.keyIds,
+            });
+            const currentCells = rowCellMap(row);
+            desired.forEach(cell => {
+                compared += 1;
+                const currentValue = comparableCellValue(currentCells.get(cell.keyId), cell.type);
+                const desiredValue = comparableCellValue(
+                    Object.assign({ keyID: cell.keyId }, cell.value), cell.type);
+                if (force || currentValue !== desiredValue) {
+                    updates.push({ itemID: rowId, keyId: cell.keyId, value: cell.value });
+                }
+            });
+        });
+        const written = await writeCellUpdates(avId, updates, null);
+        state.lastCellSyncDate = today;
+
+        return {
+            ok: true, state: 'ready', docId: docId, avId: avId,
+            stats: {
+                assets: liveAnchorByAssetId.size,
+                addedRows: missingAnchorIds.length,
+                removedOrphanRows: removedOrphans,
+                comparedCells: compared,
+                writtenCells: written,
+                forced: force,
+            },
+        };
+    }
+
+    async function syncNow(options) {
+        if (state.disposed) return { ok: false, skipped: 'disposed' };
+        if (state.syncing) return { ok: false, skipped: 'reentrant' };
+        state.syncing = true;
+        try {
+            const result = await runSync(options || {});
+            if (result && result.ok && !result.skipped) {
+                state.lastSyncAt = new Date().toISOString();
+                state.lastError = null;
+            } else if (result && result.error) {
+                state.lastError = String(result.error);
+            }
+            return result;
+        } catch (error) {
+            state.lastError = String((error && error.message) || error);
+            safeLog('sync failed:', state.lastError);
+            return { ok: false, error: state.lastError };
+        } finally {
+            state.syncing = false;
+        }
+    }
+async function rebuildNow() {
+        return syncNow({ manual: true, force: true });
+    }
+
+    function scheduleSync() {
+        try {
+            if (state.disposed || state.syncing || state.timer) return;
+            const settings = getSettings() || {};
+            if (settings.indexEnabled !== true || settings.indexFormat !== 'database'
+                || settings.indexAutoSync === false || !normalizeSiYuanId(settings.indexDocId)) return;
+            state.timer = setTimeout(function () {
+                state.timer = null;
+                if (state.disposed) return;
+                Promise.resolve()
+                    .then(function () { return syncNow(); })
+                    .catch(function (error) { safeLog('scheduled sync failed:', error && error.message); });
+            }, debounceMs);
+            if (state.timer && typeof state.timer.unref === 'function') state.timer.unref();
+        } catch (error) {
+            safeLog('scheduleSync failed:', error && error.message);
+        }
+    }
+function getStatus() {
+        const settings = getSettings() || {};
+        return {
+            format: settings.indexFormat === 'database' ? 'database' : 'text',
+            configured: !!normalizeSiYuanId(settings.indexAvId),
+            avId: normalizeSiYuanId(settings.indexAvId),
+            carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
+            rowCount: state.rowCount,
+            lastSyncAt: state.lastSyncAt,
+            lastError: state.lastError,
+        };
+    }
+function getState() {
+        return {
+            syncing: state.syncing,
+            lastSyncAt: state.lastSyncAt,
+            lastError: state.lastError,
+            rowCount: state.rowCount,
+        };
+    }
+
+    function cancelScheduled() {
+        try { if (state.timer) clearTimeout(state.timer); } catch (e) {}
+        state.timer = null;
+    }
+
+    function dispose() {
+        cancelScheduled();
+        state.disposed = true;
+    }
+async function inspect() {
+        const settings = getSettings() || {};
+        const base = {
+            format: settings.indexFormat === 'database' ? 'database' : 'text',
+            enabled: settings.indexEnabled === true,
+            docId: normalizeSiYuanId(settings.indexDocId),
+            avId: normalizeSiYuanId(settings.indexAvId),
+            carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
+            ready: false, rowCount: 0, lastSyncAt: state.lastSyncAt, lastError: state.lastError,
+        };
+        if (base.format !== 'database' || !base.enabled || !base.docId) return base;
+        try {
+            const live = base.carrierBlockId && base.avId
+                && await verifyCarrierBlock(base.carrierBlockId, base.avId, null);
+            if (!live) return Object.assign(base, { state: 'notCreated' });
+            const rendered = await renderAllRows(base.avId, null);
+            return Object.assign(base, {
+                state: 'ready', ready: true,
+                rowCount: rendered.rowCount || 0,
+                columns: (rendered.columns || []).length,
+            });
+        } catch (error) {
+            return Object.assign(base, { state: 'error', lastError: String((error && error.message) || error) });
+        }
+    }
+
+    return {
+        scheduleSync: scheduleSync,
+        syncNow: syncNow,
+        rebuildNow: rebuildNow,
+        inspect: inspect,
+        getStatus: getStatus,
+        getState: getState,
+        cancelScheduled: cancelScheduled,
+        dispose: dispose,
+    };
+}
+
+    return {DB_INDEX_DEBOUNCE_MS: DB_INDEX_DEBOUNCE_MS,
+    DB_INDEX_OWNER_ATTR: DB_INDEX_OWNER_ATTR,
+    DB_INDEX_VERSION_ATTR: DB_INDEX_VERSION_ATTR,
+    DB_INDEX_OWNER: DB_INDEX_OWNER,
+    DB_INDEX_COLUMNS: DB_INDEX_COLUMNS,
+    DB_INDEX_COLUMN_KEYS: DB_INDEX_COLUMN_KEYS,
+    createDatabaseIndexEngine: createDatabaseIndexEngine,
+    buildDesiredCells: buildDesiredCells,
+    comparableCellValue: comparableCellValue,
+    buildTypedValue: buildTypedValue,
+    extractAvIdFromKramdown: extractAvIdFromKramdown,
+    generateSiYuanStyleId: generateSiYuanStyleId,
+    normalizeSiYuanId: normalizeSiYuanId,
+    quoteSqlString: quoteSqlString,
+    ymdToLocalMidnightMs: ymdToLocalMidnightMs,
+    minorToMajorNumber: minorToMajorNumber,};
 
 })();
 
@@ -8881,6 +9893,7 @@ const {
 const { createStorage, DEFAULT_SETTINGS, OPERATION_LOG_MAX } = __am_storage;
 const agentActions = __am_agent_actions;
 const { createNoteLinkEngine, formatSyncTime } = __am_note_link;
+const { createDatabaseIndexEngine } = __am_database_index;
 const { buildFormalReport, buildFormalDashboard, deriveWishlistHeartbeat, describeWishlistHeartbeat } = __am_reports;
 const media = __am_media;
 const resourceIndex = __am_resource_index;
@@ -8892,7 +9905,7 @@ const exchangeRateApi = __am_fx;
 const { Plugin, Dialog, Menu, openTab, openMobileFileById } = require("siyuan");
 
 const DOCK_TYPE = "asset-management-dock";
-const PLUGIN_VERSION = "2.7.0";
+const PLUGIN_VERSION = "3.0.0";
 const AUTHOR_URL = "https://ld246.com/member/Dilyar";
 const ICONS8_URL = "https://icons8.com";
 
@@ -9407,6 +10420,30 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
             t: (key, fallback) => this._t(key, fallback),
             log: function () { console.warn.apply(console, ['[AssetManagement][noteLink]'].concat([].slice.call(arguments))); },
         });
+        // v3.0.0 索引数据库化：数据库投影引擎。仅在 indexFormat === 'database' 时写库；
+        // 与 noteLink 引擎共用索引文档与锚点行（数据库行绑定锚块，行→资产映射每轮重建）。
+        // getAssetAnchorBlockId 借道 noteLink 的属性 SQL 定位 wishlist 锚块。
+        this.databaseIndex = createDatabaseIndexEngine({
+            getSettings: () => this.settings || {},
+            saveSettings: (patch) => this.saveSettings(patch),
+            getAssets: () => (Array.isArray(this.assets) ? this.assets : []),
+            getDomain: () => ({
+                financialEvents: this._financialEvents || [],
+                subscriptionPeriods: this._subscriptionPeriods || [],
+                prepaidTransactions: this._prepaidTransactions || [],
+                tags: this._tags || [],
+                dimensions: { brands: this._brands || [], channels: this._channels || [] },
+            }),
+            getAssetAnchorBlockId: (asset) => {
+                if (this.noteLink && typeof this.noteLink.getAssetIndexBlockId === 'function') {
+                    return this.noteLink.getAssetIndexBlockId(asset);
+                }
+                return Promise.resolve(null);
+            },
+            fetcher: (path, options) => fetch(path, options),
+            t: (key, fallback) => this._t(key, fallback),
+            log: function () { console.warn.apply(console, ['[AssetManagement][databaseIndex]'].concat([].slice.call(arguments))); },
+        });
         // 思源原生 block-ref 跳转不检查 defaultPrevented，必须在 document capture
         // 阶段同步拦截已确认的资产索引块；cache miss 完整回退原生行为。
         this._assetBlockRefCaptureClickHandler = (event) => { this._handleAssetBlockRefCaptureClick(event); };
@@ -9479,6 +10516,13 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
         try {
             if (this.noteLink && typeof this.noteLink.refreshAssetBlockMap === 'function') {
                 this.noteLink.refreshAssetBlockMap().catch(() => {});
+            }
+        } catch (e) {}
+        // v3.0.0 索引数据库化：加载即同步（databaseIndex 首轮 force=true：跨天后的
+        // 日均 / 剩余投影列随打开刷新；noteLink 锚点行随后的防抖轮次接续）。
+        try {
+            if (this.databaseIndex && typeof this.databaseIndex.syncNow === 'function') {
+                this.databaseIndex.syncNow({ manual: true, force: true }).catch(() => {});
             }
         } catch (e) {}
 
@@ -10455,6 +11499,11 @@ openWishlistAbandonSheet(id) {
         if (this.noteLink && typeof this.noteLink.dispose === 'function') {
             try { this.noteLink.dispose(); } catch (e) {}
             this.noteLink = null;
+        }
+        // v3.0.0：数据库投影引擎同步注销。
+        if (this.databaseIndex && typeof this.databaseIndex.dispose === 'function') {
+            try { this.databaseIndex.dispose(); } catch (e) {}
+            this.databaseIndex = null;
         }
         // v2.5.0 阶段3B：移除斜杠菜单注册项（深链事件监听随 eventBus 一起销毁）。
         if (this._assetRefSlashEntry && Array.isArray(this.protyleSlash)) {
@@ -13573,6 +14622,13 @@ const snapshot = this._formalDomainStateSnapshot || {
             this.noteLink.scheduleSync();
         } catch (error) {
             console.warn('[AssetManagement][noteLink] scheduleSync failed:', error && error.message);
+        }
+        // v3.0.0：数据库投影引擎同点调度（引擎内部按 indexFormat 守卫，text 模式 no-op）。
+        try {
+            if (this._unloaded || !this.databaseIndex) return;
+            this.databaseIndex.scheduleSync();
+        } catch (error) {
+            console.warn('[AssetManagement][databaseIndex] scheduleSync failed:', error && error.message);
         }
     }
 
@@ -19888,7 +20944,13 @@ closeProductCard() {
             const hPath = String(info.hPath || '/');
             const location = notebookName + ' / ' + hPath.replace(/^\/+/, '');
             const autoSync = settings.indexAutoSync !== false;
-            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
+            // v3.0.0 索引数据库化：形态切换 segmented（文本行 / 数据库）+ 形态专属提示。
+            const indexFormat = settings.indexFormat === 'database' ? 'database' : 'text';
+            const formatHint = indexFormat === 'database'
+                ? this._t('indexFormatDatabaseHint', '索引文档顶部维护思源数据库（表格 + 画廊视图），支持排序、筛选与分组；锚点行仅保留资产名。结构化列由插件写入，请勿改列名以外的单元格。')
+                : this._t('indexFormatTextHint', '每个资产一行文本（经典模式）。切换到数据库形态可获得原生排序 / 筛选 / 画廊视图，两种形态可随时互切。');
+            const formatSwitch = `<div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('indexFormatLabel', '索引形态'))}</span><div class="am-segmented" data-note-index-format-switch role="group"><button type="button" class="b3-button b3-button--small${indexFormat === 'text' ? ' b3-button--outline' : ''}" data-note-index-action="format" data-note-index-format="text"${indexFormat === 'text' ? ' aria-pressed="true"' : ''}${busy ? ' disabled' : ''}>${escapeHtml(this._t('indexFormatText', '文本行'))}</button><button type="button" class="b3-button b3-button--small${indexFormat === 'database' ? ' b3-button--outline' : ''}" data-note-index-action="format" data-note-index-format="database"${indexFormat === 'database' ? ' aria-pressed="true"' : ''}${busy ? ' disabled' : ''}>${escapeHtml(this._t('indexFormatDatabase', '数据库'))}</button></div></div>`;
+            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div>${formatSwitch}<p class="am-note-index-repair-hint">${escapeHtml(formatHint)}</p><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
         }
 
         if (state === 'closed') {
@@ -20037,6 +21099,8 @@ closeProductCard() {
                 ? event.target.closest('[data-note-index-action]') : null;
             if (!target || (noteRoot.contains && !noteRoot.contains(target))) return;
             const action = target.dataset.noteIndexAction;
+            // v3.0.0：形态切换按钮附带目标形态（data-note-index-format）。
+            const format = target.dataset.noteIndexFormat;
             const selectedId = String(this._noteIndexSelectedNotebookId || '');
             if (action === 'open') {
                 const docId = this._noteIndexInspection && this._noteIndexInspection.docId;
@@ -20058,12 +21122,40 @@ closeProductCard() {
                     'noteIndexCreateDone', '索引文档已创建', 'noteIndexCreateFailed', '创建索引文档失败，请重试。');
             }
             if (action === 'sync') {
-                return this._runNoteIndexAction(noteRoot, binding, 'sync', () => this.noteLink.syncNow({ manual: true }),
+                // v3.0.0：文本锚点行与数据库投影逐次同步（database 引擎在 text 模式下静默跳过）。
+                return this._runNoteIndexAction(noteRoot, binding, 'sync', async () => {
+                    const textResult = await this.noteLink.syncNow({ manual: true });
+                    const dbResult = this.databaseIndex
+                        ? await this.databaseIndex.syncNow({ manual: true }) : { ok: true };
+                    if (dbResult && dbResult.ok === false) return dbResult;
+                    return textResult;
+                },
                     'noteIndexSyncDone', '已同步', 'noteIndexSyncFailed', '同步失败，请重试。');
             }
             if (action === 'repair') {
-                return this._runNoteIndexAction(noteRoot, binding, 'repair', () => this.noteLink.rebuildNow(),
+                // v3.0.0：修复 = 文本锚点全量重写 + 数据库补列与全量写格。
+                return this._runNoteIndexAction(noteRoot, binding, 'repair', async () => {
+                    const textResult = await this.noteLink.rebuildNow();
+                    const dbResult = this.databaseIndex
+                        ? await this.databaseIndex.rebuildNow() : { ok: true };
+                    if (dbResult && dbResult.ok === false) return dbResult;
+                    return textResult;
+                },
                     'noteIndexRebuildDone', '修复完成', 'noteIndexRebuildFailed', '修复失败，请重试。');
+            }
+            if (action === 'format') {
+                // v3.0.0 索引数据库化：形态切换。先落 settings，再手动触发两引擎；
+                // 切回 text 时数据库块保留（内容停更，随时可切回）。
+                const targetFormat = format === 'database' ? 'database' : 'text';
+                return this._runNoteIndexAction(noteRoot, binding, 'format', async () => {
+                    const saved = await this.saveSettings({ indexFormat: targetFormat });
+                    if (saved === false) return { ok: false, error: 'failed to save index format' };
+                    await this.noteLink.syncNow({ manual: true, force: true });
+                    const dbResult = this.databaseIndex
+                        ? await this.databaseIndex.syncNow({ manual: true, force: targetFormat === 'database' }) : { ok: true };
+                    return dbResult && dbResult.ok === false ? dbResult : { ok: true };
+                },
+                    'indexFormatSwitchDone', '已切换', 'indexFormatSwitchFailed', '切换失败，请重试。');
             }
             if (action === 'redetect') return this._redetectNoteIndex(noteRoot, binding);
             if (action === 'retry') {

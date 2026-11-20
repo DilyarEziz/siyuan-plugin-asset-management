@@ -4,6 +4,16 @@
 
 ## 中文
 
+### v3.0.0
+
+**索引文档升级为思源数据库（排序 / 筛选 / 分组 / 画廊一步到位）**
+
+- 新增：索引形态「数据库」——设置 → 笔记索引里可把索引文档切换为数据库形态：文档顶部维护一张思源原生数据库（表格 + 画廊双视图），每个资产一行，结构化列覆盖状态、类型、购入日期、到期日期、退役日期、日均、剩余（次数 / 余额）、期望价、币种、标签、品牌、途径、封面、详情深链，排序、筛选、分组、自定义视图全部交给思源原生能力。两种形态随时互切，切回文本行后数据库块保留但停更，随时可再切回。
+- 架构：数据库行直接绑定原索引文档的锚点行（绑定行架构，行随锚块走）——笔记块引用、点击打开产品卡、「相关笔记」三源聚合全链路零破坏；锚块被删时对应行由内核自动移除。数据库只是投影：插件主数据仍为独立 JSON（事件溯源），数据库可随时全量重建；用户自加的列、视图、筛选、排序一概不碰，主键列名可自行改名（插件永不覆写列名）。
+- 数据安全：封面列使用思源资源字段，内核「清理未引用资源」已实测识别数据库中的封面引用；现有资源引用索引块继续保留（双保险），稳定后再议去留。零迁移零重置：升级后设置自动归一，新增 `indexFormat / indexAvId / indexCarrierBlockId / indexDbKeys` 四键随备份 / 导入往返。
+- 同步时机：打开插件（强制刷新跨天漂移的日均 / 剩余）、数据变更防抖、跨天自动刷新、设置页手动「立即同步 / 修复索引」。
+- 内核适配（3.8.10 逐项实测）：建库走「插入数据库块 → 提取 av-id → 渲染初始化」链，绑定行 `srcs [{id, isDetached: false}]`，批量写格 `batchSetAttributeViewBlockAttrs`（itemID 新契约），载体块验活走 kramdown 直读规避 SQL 索引滞后（防重复建库）。新增 E2E 回归脚本 `scripts/database-index.e2e.test.js`：建库 / 绑行 / 写格 / 幂等 / 锚块级联 / 自清理全链路，真内核可重跑。
+
 ### v2.7.0
 
 **备注支持笔记链接、买断/预付快速退役**
@@ -355,6 +365,16 @@
 - 编辑预付权益时，价格字段预填首笔购买金额。
 
 ## English
+
+### v3.0.0
+
+**The index document becomes a real SiYuan database (sort / filter / group / gallery)**
+
+- New: "Database" index format — in Settings → Note Index you can now switch the index document to database format: the plugin maintains a native SiYuan database at the top of the document (table + gallery views) with one row per asset and structured columns covering status, type, acquired date, expiry date, retired date, daily cost, remaining (count / balance), expected price, currency, tags, brand, channel, cover, and a detail deep-link. Sorting, filtering, grouping and custom views are all native SiYuan capabilities. Both formats can be switched at any time; switching back to text lines keeps the database block in place but stops updating it.
+- Architecture: database rows are bound directly to the anchor blocks maintained by the note-link engine (bound-row design) — block references from notes, click-to-open product cards, and the three-source "Related notes" aggregation all keep working untouched; when an anchor block is deleted the kernel removes its row automatically. The database is a projection only: the plugin's source of truth remains the independent JSON storage (event-sourced) and the database can be rebuilt at any time. Columns, views, filters and sorts you add yourself are never touched, and the primary-key column name stays yours to rename (the plugin never rewrites column names).
+- Data safety: the cover column uses SiYuan asset fields, and the kernel's unused-asset cleanup has been verified to recognize database cover references; the existing resource-reference index block is kept as a second line of defense for now. Zero migration, zero reset: settings normalize automatically on upgrade and the new `indexFormat / indexAvId / indexCarrierBlockId / indexDbKeys` keys round-trip through backups and imports.
+- Sync timing: on plugin open (forced refresh of date-drifting columns such as daily cost and remaining), debounced after data changes, automatic date-rollover refresh, and the manual "Sync now / Repair index" buttons in settings.
+- Kernel adaptation (verified item by item on 3.8.10): database creation via "insert database block → extract av-id → render init", bound rows via `srcs [{id, isDetached: false}]`, batch cell writes via `batchSetAttributeViewBlockAttrs` (new itemID contract), and carrier-block verification via kramdown direct read to dodge SQL indexing lag (prevents duplicate databases). A new E2E regression script `scripts/database-index.e2e.test.js` covers the full chain — creation / row binding / cell writes / idempotency / anchor cascade / self-cleanup — against a live kernel.
 
 ### v2.7.0
 

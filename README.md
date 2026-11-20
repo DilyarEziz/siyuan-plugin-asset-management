@@ -13,6 +13,14 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 
 ## Changelog
 
+### v3.0.0
+
+**The index document becomes a real SiYuan database (sort / filter / group / gallery)**
+
+- New: "Database" index format — switch it in Settings → Note Index: the plugin maintains a native SiYuan database at the top of the index document (table + gallery views) with one row per asset and structured columns for status, type, acquired / expiry / retired dates, daily cost, remaining, expected price, currency, tags, brand, channel, cover, and a detail deep-link. Sorting, filtering, grouping and custom views are all native SiYuan. Both formats switch at any time without breaking block references.
+- Architecture: database rows bind to the existing anchor blocks, so note block references, click-to-open product cards and related-notes aggregation keep working; deleting an anchor removes its row via the kernel. The database is a rebuildable projection — the plugin's source of truth stays the independent JSON storage; user-added columns / views / filters are never touched and the primary-key column name stays yours to rename.
+- Data safety: the cover column uses SiYuan asset fields, and the kernel's unused-asset cleanup recognizes database cover references (verified on 3.8.10); the resource-reference index block stays as a second line of defense. Zero migration, zero reset; new settings keys round-trip through backups.
+
 ### v2.7.0
 
 **Note links in remarks, quick retire for perpetual / prepaid assets**
@@ -31,20 +39,6 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 - Fixed: mobile dropdowns not responding — billing-cycle / currency dropdowns and the date picker could pop entirely off-screen; panels now clamp to the viewport, flip above when there is no room below, and close on more touch-reliable pointer events.
 - Improved: the four home filter dropdowns (status / type / sort / filter) now share one look — the status menu's filled highlight with 8px rounded corners, consistent in light and dark themes.
 - Fixed: deleting a prepaid transaction always failed (its operation-log type was missing from the storage whitelist); whitelisted again.
-
-### v2.6.7
-
-**Consistent out-of-warranty wording, bold notes, and selectable detail-card text**
-
-- New: asset notes now support inline Markdown — bold `**text**`, italic `*text*`, underline `++text++`, strikethrough `~~text~~`, and inline code render in both the product detail card and the edit-form preview; the saved source text is untouched and HTML is safely escaped.
-- New: notes editing supports SiYuan's familiar shortcuts — ⌘/Ctrl+B bold, ⌘/Ctrl+I italic, ⌘/Ctrl+U underline, ⌘/Ctrl+Shift+S strikethrough, ⌘/Ctrl+Shift+K inline code; press once to wrap the selection, again to unwrap.
-- New: click anywhere on the rendered notes preview to start editing from that exact spot; the caret line stays visible above the save button while typing.
-- Improved: text in the product detail card (including notes) can now be drag-selected and copied — SiYuan panels disable text selection by default, and the detail card now opts back in; releasing a selection drag over the backdrop no longer closes the card by accident.
-- Improved: warranty and subscription reminders are now clearly separated — physical products nearing warranty end show "Warranty expiring soon" (subscriptions keep the date / "ends in N days" wording) and warranty due today shows "Warranty ends today", consistently on the home expiry reminder and the report's expiring list.
-- Improved: physical products past their warranty now show "Out of warranty" instead of the subscription-flavored "Expired" on list and matrix cards.
-- Improved: out-of-warranty products no longer turn the status dot grey in the product list — grey now only means retired (including expired subscriptions); warranty state is conveyed by the "Out of warranty" badge.
-- Improved: the "N uses left · ¥X/use" figures on count-based prepaid cards now use a muted secondary color, and the home "Retired" divider stretches flush to the card edges.
-- Improved: the per-day cost label on product cards is shortened from "Daily cost" to "Daily" for a tighter layout.
 
 
 > For the full changelog, see [CHANGELOG.md](./CHANGELOG.md).

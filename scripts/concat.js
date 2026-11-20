@@ -213,6 +213,7 @@ function getDestructureBlock() {
         'const { createStorage, DEFAULT_SETTINGS, OPERATION_LOG_MAX } = __am_storage;',
         'const agentActions = __am_agent_actions;',
         'const { createNoteLinkEngine, formatSyncTime } = __am_note_link;',
+        'const { createDatabaseIndexEngine } = __am_database_index;',
         'const { buildFormalReport, buildFormalDashboard, deriveWishlistHeartbeat, describeWishlistHeartbeat } = __am_reports;',
         'const media = __am_media;',
         'const resourceIndex = __am_resource_index;',
@@ -273,6 +274,7 @@ const MOD_TO_NS = {
     report: '__am_reports',
     storage: '__am_storage',
     'note-link': '__am_note_link',
+    'database-index': '__am_database_index',
     utils: '__am_utils',
     icons: '__am_icons',
 };
@@ -305,6 +307,7 @@ function build() {
     const reportSrc = readFile(path.join(API_DIR, 'report.js'));
     const storageSrc = readFile(path.join(API_DIR, 'storage.js'));
     const noteLinkSrc = readFile(path.join(API_DIR, 'note-link.js'));
+    const databaseIndexSrc = readFile(path.join(API_DIR, 'database-index.js'));
     const utilsSrc = readFile(path.join(API_DIR, 'utils.js'));
     const iconsSrc = readFile(path.join(API_DIR, 'icons.js'));
 
@@ -319,6 +322,8 @@ function build() {
     const reportIIFE = wrapAsIIFE(reportSrc, '__am_reports');
     const storageIIFE = wrapAsIIFE(storageSrc, '__am_storage');
     const noteLinkIIFE = wrapAsIIFE(noteLinkSrc, '__am_note_link');  // v2.5.0 阶段2：依赖 algos + assets，位于 storage 之后
+    // v3.0.0 索引数据库化：依赖 algos + assets，紧跟 note-link 之后（复用其锚点行）。
+    const databaseIndexIIFE = wrapAsIIFE(databaseIndexSrc, '__am_database_index');
     const iconsIIFE = wrapAsIIFE(iconsSrc, '__am_icons');
 
     let indexTpl = readFile(TEMPLATE_FILE);
@@ -334,8 +339,8 @@ function build() {
 
     const injection = [
         '// ============================================================',
-        '// formal-v2 自动生成：11 个 api 模块 IIFE 内联',
-        '// 源文件：algorithms / exchange-rate-api / utils / media / resource-index / assets / report / agent-actions / storage / note-link / icons',
+        '// formal-v2 自动生成：12 个 api 模块 IIFE 内联',
+        '// 源文件：algorithms / exchange-rate-api / utils / media / resource-index / assets / report / agent-actions / storage / note-link / database-index / icons',
         '// 构建脚本：scripts/concat.js',
         '// 注意：不要手动改这块，改完请重新跑 `node scripts/concat.js`',
         '// ============================================================',
@@ -359,6 +364,8 @@ function build() {
         storageIIFE,
         '',
         noteLinkIIFE,
+        '',
+        databaseIndexIIFE,
         '',
         iconsIIFE,
         '',
@@ -428,6 +435,7 @@ function build() {
             report: md5(reportSrc),
             storage: md5(storageSrc),
             noteLink: md5(noteLinkSrc),
+            databaseIndex: md5(databaseIndexSrc),
             utils: md5(utilsSrc),
             icons: md5(iconsSrc),
             template: md5(indexTpl),
@@ -445,6 +453,7 @@ function build() {
             report: reportSrc.length,
             storage: storageSrc.length,
             noteLink: noteLinkSrc.length,
+            databaseIndex: databaseIndexSrc.length,
             utils: utilsSrc.length,
             icons: iconsSrc.length,
             template: indexTpl.length,
