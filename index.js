@@ -8834,8 +8834,6 @@ const __am_database_index = (function() {
 const { todayISO } = __am_algos;
 const {
     projectFormalAsset,
-    formalDailyAmountMinor,
-    FORMAL_ASSET_KIND,
     ASSET_STATUS,
 } = __am_assets;
 
@@ -8855,8 +8853,6 @@ const DB_INDEX_COLUMNS = Object.freeze([
     { key: 'acquiredOn', nameKey: 'dbColAcquired', fallback: '购入日期', type: 'date' },
     { key: 'expiryOn', nameKey: 'dbColExpiry', fallback: '到期日期', type: 'date' },
     { key: 'retiredOn', nameKey: 'dbColRetired', fallback: '退役日期', type: 'date' },
-    { key: 'dailyCost', nameKey: 'dbColDaily', fallback: '日均', type: 'number' },
-    { key: 'remaining', nameKey: 'dbColRemaining', fallback: '剩余', type: 'number' },
     { key: 'expectedPrice', nameKey: 'dbColExpected', fallback: '期望价', type: 'number' },
     { key: 'currency', nameKey: 'dbColCurrency', fallback: '币种', type: 'select' },
     { key: 'tags', nameKey: 'dbColTags', fallback: '标签', type: 'mSelect' },
@@ -8980,6 +8976,7 @@ async function renderAllRows(avId, options) {
     let columns = [];
     let views = [];
     let viewID = null;
+    let name = '';
     let rowCount = 0;
     for (let page = 1; page <= 50; page++) {
         const data = await callApi('/api/av/renderAttributeView', {
@@ -8990,12 +8987,13 @@ async function renderAllRows(avId, options) {
         if (Array.isArray(view.columns)) columns = view.columns;
         views = Array.isArray(payload.views) ? payload.views : views;
         viewID = payload.viewID || viewID;
+        name = typeof payload.name === 'string' && payload.name ? payload.name : name;
         const pageRows = Array.isArray(view.rows) ? view.rows : [];
         rowCount = Number(view.rowCount) || 0;
         rows.push.apply(rows, pageRows);
         if (rows.length >= rowCount || pageRows.length === 0) break;
     }
-    return { columns: columns, rows: rows, views: views, viewID: viewID, rowCount: rowCount };
+    return { columns: columns, rows: rows, views: views, viewID: viewID, name: name, rowCount: rowCount };
 }
 function comparableCellValue(cellValue, type) {
     const value = cellValue && typeof cellValue === 'object' ? cellValue : {};
@@ -9119,30 +9117,6 @@ function buildDesiredCells(asset, ctx) {
     if (status === ASSET_STATUS.RETIRED && typeof asset.statusChangedOn === 'string') {
         const retiredMs = ymdToLocalMidnightMs(asset.statusChangedOn);
         if (retiredMs != null) push('retiredOn', retiredMs);
-    }
-    if (!isWishlist && projection && projection.financials) {
-        try {
-            const daily = formalDailyAmountMinor({
-                kind: asset.kind,
-                acquiredOn: asset.acquiredOn || today,
-                cashNetAmountMinor: Number(projection.financials.netAmountMinor) || 0,
-                referenceDate: today,
-                subscription: projection.subscription,
-                financialEvents: assetFinancialEvents,
-            });
-            if (daily && Number.isSafeInteger(daily.amountMinor) && daily.amountMinor > 0) {
-                push('dailyCost', minorToMajorNumber(daily.amountMinor));
-            }
-        } catch (error) { /* 投影失败时日均留空，其余列继续。 */ }
-    }
-    if (projection && projection.prepaid) {
-        if (projection.prepaid.dimension === 'count' && Number(projection.prepaid.remainingCount) > 0) {
-            push('remaining', Number(projection.prepaid.remainingCount));
-        } else if (projection.prepaid.dimension === 'amount'
-            && Number.isSafeInteger(Number(projection.prepaid.balanceAmountMinor))
-            && Number(projection.prepaid.balanceAmountMinor) > 0) {
-            push('remaining', minorToMajorNumber(projection.prepaid.balanceAmountMinor));
-        }
     }
     if (isWishlist && asset.wishlist
         && Number.isSafeInteger(asset.wishlist.expectedAmountMinor)
@@ -9344,6 +9318,141 @@ async function createDatabase(docId, options) {
 
         return { avId: avId, carrierBlockId: carrierBlockId, keyIds: keyIds };
     }
+
+    const DB_INDEX_DATE_FORMAT = 'year-month-day';
+async function ensureDatabaseName(avId, rendered, options) {
+        if (rendered.name) return false;
+        const name = sanitizeCellText(t('dbIndexName', '资产管理索引'));
+        if (!name) return false;
+        try {
+            await callApi('/api/transactions', {
+                transactions: [{ doOperations: [{ action: 'setAttrViewName', id: avId, data: name }] }],
+                reqId: Date.now(),
+            }, options);
+        } catch (error) {
+            safeLog('database naming failed:', error && error.message);
+            return false;
+        }
+        try {
+            const av = await callApi('/api/av/getAttributeView', { id: avId }, options);
+            return !!(((av || {}).av || {}).name);
+        } catch (error) { return false; }
+    }
+async function ensureDateColumnFormat(avId, keyIds, options) {
+        const dateKeys = DB_INDEX_COLUMNS.filter(spec => spec.type === 'date' && keyIds[spec.key])
+            .map(spec => ({ key: spec.key, keyId: keyIds[spec.key] }));
+        if (!dateKeys.length) return false;
+        let av = null;
+        try { av = await callApi('/api/av/getAttributeView', { id: avId }, options); }
+        catch (error) { return false; }
+        const keysById = new Map(((((av || {}).av || {}).keyValues || [])
+            .map(wrapper => wrapper && wrapper.key).filter(Boolean))
+            .map(key => [String(key.id), key]));
+        const pending = dateKeys.filter(entry => {
+            const key = keysById.get(entry.keyId);
+            return key && key.type === 'date' && key.dateFormat !== DB_INDEX_DATE_FORMAT;
+        });
+        if (!pending.length) return false;
+        for (let i = 0; i < pending.length; i++) {
+            try {
+                await callApi('/api/transactions', {
+                    transactions: [{ doOperations: [{
+                        action: 'setAttrViewColDateFormat', id: pending[i].keyId,
+                        avID: avId, format: DB_INDEX_DATE_FORMAT, type: 'date',
+                    }] }],
+                    reqId: Date.now(),
+                }, options);
+            } catch (error) {
+                safeLog('date format update failed:', pending[i].key, error && error.message);
+            }
+        }
+        try {
+            const after = await callApi('/api/av/getAttributeView', { id: avId }, options);
+            const afterById = new Map(((((after || {}).av || {}).keyValues || [])
+                .map(wrapper => wrapper && wrapper.key).filter(Boolean))
+                .map(key => [String(key.id), key]));
+            return pending.every(entry => {
+                const key = afterById.get(entry.keyId);
+                return key && key.dateFormat === DB_INDEX_DATE_FORMAT;
+            });
+        } catch (error) { return false; }
+    }
+async function cleanupRemovedColumns(avId, settings, rendered, options) {
+        const persisted = settings && typeof settings.indexDbKeys === 'object' && settings.indexDbKeys
+            ? settings.indexDbKeys : {};
+        const specKeys = new Set(DB_INDEX_COLUMN_KEYS);
+        const staleKeys = Object.keys(persisted)
+            .filter(key => !specKeys.has(key) && normalizeSiYuanId(persisted[key]));
+        if (!staleKeys.length) return false;
+        const columnsById = new Map((Array.isArray(rendered.columns) ? rendered.columns : [])
+            .filter(column => column && column.id).map(column => [String(column.id), column]));
+        const next = Object.assign({}, persisted);
+        for (let i = 0; i < staleKeys.length; i++) {
+            const key = staleKeys[i];
+            const keyId = normalizeSiYuanId(persisted[key]);
+            delete next[key];
+            if (!columnsById.has(keyId)) continue; // 列已不存在，仅清记录
+            try {
+                await callApi('/api/av/removeAttributeViewKey', { avID: avId, keyID: keyId }, options);
+            } catch (error) {
+                safeLog('remove stale column failed:', key, error && error.message);
+            }
+        }
+        await saveSettings({ indexDbKeys: next });
+        settings.indexDbKeys = next;
+        const staleIds = new Set(staleKeys.map(key => normalizeSiYuanId(persisted[key])));
+        rendered.columns = rendered.columns.filter(column => column && !staleIds.has(String(column.id)));
+        return true;
+    }
+async function moveCarrierAfterHeader(docId, carrierBlockId, options) {
+        let headerId = null;
+        try {
+            const children = await callApi('/api/block/getChildBlocks', { id: docId }, options);
+            const childIds = (Array.isArray(children) ? children : []).map(node => String((node && node.id) || ''));
+            for (let i = 0; i < childIds.length && i < 40; i++) {
+                let attrs = null;
+                try { attrs = await callApi('/api/attr/getBlockAttrs', { id: childIds[i] }, options); }
+                catch (error) { continue; }
+                if (attrs && attrs['custom-am-header'] != null) { headerId = childIds[i]; break; }
+            }
+            if (!headerId) {
+                const rows = await sqlQuery('SELECT block_id FROM attributes WHERE name = \'custom-am-header\''
+                    + ' AND root_id = ' + quoteSqlString(docId), options);
+                for (let i = 0; i < rows.length; i++) {
+                    const id = normalizeSiYuanId(rows[i] && rows[i].block_id);
+                    if (id) { headerId = id; break; }
+                }
+            }
+        } catch (error) {
+            safeLog('header lookup failed:', error && error.message);
+            return false;
+        }
+        if (!headerId) return false;
+        const readOrder = async () => {
+            const children = await callApi('/api/block/getChildBlocks', { id: docId }, options);
+            return (Array.isArray(children) ? children : []).map(node => String((node && node.id) || ''));
+        };
+        try {
+            const ids = await readOrder();
+            const carrierIndex = ids.indexOf(String(carrierBlockId));
+            if (carrierIndex > 0 && ids[carrierIndex - 1] === headerId) return false;
+        } catch (error) {
+            safeLog('child blocks lookup failed:', error && error.message);
+        }
+        try {
+            await callApi('/api/block/moveBlock', {
+                id: carrierBlockId, parentID: docId, previousID: headerId,
+            }, options);
+        } catch (error) {
+            safeLog('carrier move failed:', error && error.message);
+            return false;
+        }
+        try {
+            const ids = await readOrder();
+            const carrierIndex = ids.indexOf(String(carrierBlockId));
+            return carrierIndex > 0 && ids[carrierIndex - 1] === headerId;
+        } catch (error) { return false; }
+    }
 async function ensureDatabase(docId, options, force) {
         const settings = getSettings() || {};
         let avId = normalizeSiYuanId(settings.indexAvId);
@@ -9421,6 +9530,22 @@ async function ensureDatabase(docId, options, force) {
             settings.indexDbKeys = nextPersisted;
             rendered = await renderAllRows(avId, options);
             resolved.keyIds = resolveColumnKeys(rendered.columns, { indexDbKeys: nextPersisted }).keyIds;
+        }
+
+        let cleanupRan = false;
+        try { cleanupRan = await cleanupRemovedColumns(avId, settings, rendered, options); }
+        catch (error) { safeLog('column cleanup failed:', error && error.message); }
+        if (cleanupRan) {
+            rendered = await renderAllRows(avId, options);
+            resolved.keyIds = resolveColumnKeys(rendered.columns, { indexDbKeys: settings.indexDbKeys }).keyIds;
+        }
+        try { await ensureDatabaseName(avId, rendered, options); }
+        catch (error) { safeLog('database naming maintenance failed:', error && error.message); }
+        try { await ensureDateColumnFormat(avId, resolved.keyIds, options); }
+        catch (error) { safeLog('date format maintenance failed:', error && error.message); }
+        if (created || cleanupRan) {
+            try { await moveCarrierAfterHeader(docId, carrierBlockId, options); }
+            catch (error) { safeLog('carrier layout failed:', error && error.message); }
         }
         return { avId: avId, carrierBlockId: carrierBlockId, keyIds: resolved.keyIds, rendered: rendered, created: created };
     }
