@@ -8861,6 +8861,7 @@ const DB_INDEX_CELL_CHUNK = 100;
 const DB_INDEX_RENDER_PAGE_SIZE = 200;
 const DB_INDEX_AV_ID_PATTERN = /^[0-9]{14}-[a-z0-9]{7}$/;
 const DB_INDEX_COLUMNS = Object.freeze([
+    { key: 'detail', nameKey: 'dbColDetail', fallback: '详情', type: 'url' },
     { key: 'status', nameKey: 'dbColStatus', fallback: '状态', type: 'select' },
     { key: 'kind', nameKey: 'dbColKind', fallback: '类型', type: 'select' },
     { key: 'acquiredOn', nameKey: 'dbColAcquired', fallback: '购入日期', type: 'date' },
@@ -8870,7 +8871,6 @@ const DB_INDEX_COLUMNS = Object.freeze([
     { key: 'tags', nameKey: 'dbColTags', fallback: '标签', type: 'mSelect' },
     { key: 'brand', nameKey: 'dbColBrand', fallback: '品牌', type: 'select' },
     { key: 'channel', nameKey: 'dbColChannel', fallback: '途径', type: 'select' },
-    { key: 'detail', nameKey: 'dbColDetail', fallback: '详情', type: 'url' },
 ]);
 
 const DB_INDEX_COLUMN_KEYS = Object.freeze(DB_INDEX_COLUMNS.map(spec => spec.key));
@@ -9405,6 +9405,34 @@ async function ensureDateColumnFormat(avId, keyIds, options) {
             });
         } catch (error) { return false; }
     }
+async function ensureDetailColumnPosition(avId, settings, rendered, keyIds, options) {
+        const detailKeyId = keyIds && keyIds.detail ? String(keyIds.detail) : '';
+        if (!detailKeyId) return null;
+        const cols = Array.isArray(rendered.columns) ? rendered.columns : [];
+        const primaryCol = cols.find(column => column && column.type === 'block');
+        const detailCol = cols.find(column => column && String(column.id) === detailKeyId);
+        if (!primaryCol || !detailCol) return null;
+        if (cols.indexOf(detailCol) === cols.indexOf(primaryCol) + 1) return null;
+        await callApi('/api/av/removeAttributeViewKey', { avID: avId, keyID: detailCol.id }, options);
+        const newKeyID = generateSiYuanStyleId();
+        await callApi('/api/av/addAttributeViewKey', {
+            avID: avId, keyID: newKeyID, keyName: t('dbColDetail', '详情'), keyType: 'url',
+            keyIcon: '', previousKeyID: String(primaryCol.id),
+        }, options);
+        const after = await callApi('/api/av/renderAttributeView', {
+            id: avId, page: 1, pageSize: DB_INDEX_RENDER_PAGE_SIZE,
+        }, options);
+        const afterCols = Array.isArray(((after || {}).view || {}).columns) ? after.view.columns : [];
+        const afterPrimary = afterCols.find(column => column && column.type === 'block');
+        const afterDetail = afterCols.find(column => column && String(column.id) === newKeyID);
+        const ok = !!(afterPrimary && afterDetail
+            && afterCols.indexOf(afterDetail) === afterCols.indexOf(afterPrimary) + 1);
+        if (!ok) {
+            safeLog('detail column reposition verify failed, will retry next sync');
+            return null;
+        }
+        return newKeyID;
+    }
 async function cleanupRemovedColumns(avId, settings, rendered, options) {
         const persisted = settings && typeof settings.indexDbKeys === 'object' && settings.indexDbKeys
             ? settings.indexDbKeys : {};
@@ -9533,10 +9561,12 @@ async function ensureDatabase(docId, options, force) {
                 const spec = specByKey.get(resolved.missingKeys[i]);
                 if (!spec) continue;
                 const keyID = generateSiYuanStyleId();
+                const prevForSpec = spec.key === 'detail' && blockKey
+                    ? String(blockKey.id) : previousKeyID;
                 try {
                     await callApi('/api/av/addAttributeViewKey', {
                         avID: avId, keyID: keyID, keyName: t(spec.nameKey, spec.fallback),
-                        keyType: spec.type, keyIcon: '', previousKeyID: previousKeyID,
+                        keyType: spec.type, keyIcon: '', previousKeyID: prevForSpec,
                     }, options);
                 } catch (error) {
                     safeLog('re-add column failed:', spec.key, error && error.message);
@@ -9571,6 +9601,17 @@ async function ensureDatabase(docId, options, force) {
         catch (error) { safeLog('database naming maintenance failed:', error && error.message); }
         try { await ensureDateColumnFormat(avId, resolved.keyIds, options); }
         catch (error) { safeLog('date format maintenance failed:', error && error.message); }
+        try {
+            const movedDetailKeyId = await ensureDetailColumnPosition(avId, settings, rendered, resolved.keyIds, options);
+            if (movedDetailKeyId) {
+                const nextPersisted = persistedKeyIds(settings);
+                nextPersisted.detail = movedDetailKeyId;
+                await saveSettings({ indexDbKeys: nextPersisted });
+                settings.indexDbKeys = nextPersisted;
+                rendered = await renderAllRows(avId, options);
+                resolved.keyIds = resolveColumnKeys(rendered.columns, { indexDbKeys: nextPersisted }).keyIds;
+            }
+        } catch (error) { safeLog('detail column position failed:', error && error.message); }
         if (created || cleanupRan) {
             try { await moveCarrierAfterHeader(docId, carrierBlockId, options); }
             catch (error) { safeLog('carrier layout failed:', error && error.message); }

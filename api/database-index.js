@@ -66,17 +66,19 @@ const DB_INDEX_RENDER_PAGE_SIZE = 200;
 const DB_INDEX_AV_ID_PATTERN = /^[0-9]{14}-[a-z0-9]{7}$/;
 
 /**
- * 列规格（顺序即建列顺序）。nameKey/fallback 走 i18n；key 存进
- * settings.indexDbKeys 持久化内核 keyID，列名匹配仅作兜底。
+ * 列规格（顺序即建列顺序，主键恒为内核首列）。nameKey/fallback 走 i18n；
+ * key 存进 settings.indexDbKeys 持久化内核 keyID，列名匹配仅作兜底。
  * v3.0.0 迭代2/3（用户决策）：日均 / 剩余这类随时间与流水漂移的计算列，
  * 以及期望价 / 封面（文本行与产品卡已承载）不入库。
- * v3.0.0 迭代5（用户定稿）：恢复「详情」列——文本行「打开详情」同款
- * siyuan:// 深链（内核原生可点击），主键名称点击之外的第二入口，
- * 桌面 / 移动 / 画廊视图通用。
+ * v3.0.0 迭代5（用户定稿）：「详情」列恢复且固定紧跟主键（第 2 列）——
+ * 数据库 → 产品卡的主入口（文本行「打开详情」同款 siyuan:// 深链，
+ * 内核原生可点击，桌面 / 移动 / 画廊通用）。新库按本规格顺序天然就位；
+ * 旧库由 ensureDetailColumnPosition 自动位移。
  * 注意：日均 / 剩余 / 期望价 / 封面的 keyID 仍可能存在于旧版
  * settings.indexDbKeys，ensureDatabase 的废列清理会按记录精确移除。
  */
 const DB_INDEX_COLUMNS = Object.freeze([
+    { key: 'detail', nameKey: 'dbColDetail', fallback: '详情', type: 'url' },
     { key: 'status', nameKey: 'dbColStatus', fallback: '状态', type: 'select' },
     { key: 'kind', nameKey: 'dbColKind', fallback: '类型', type: 'select' },
     { key: 'acquiredOn', nameKey: 'dbColAcquired', fallback: '购入日期', type: 'date' },
@@ -86,7 +88,6 @@ const DB_INDEX_COLUMNS = Object.freeze([
     { key: 'tags', nameKey: 'dbColTags', fallback: '标签', type: 'mSelect' },
     { key: 'brand', nameKey: 'dbColBrand', fallback: '品牌', type: 'select' },
     { key: 'channel', nameKey: 'dbColChannel', fallback: '途径', type: 'select' },
-    { key: 'detail', nameKey: 'dbColDetail', fallback: '详情', type: 'url' },
 ]);
 
 const DB_INDEX_COLUMN_KEYS = Object.freeze(DB_INDEX_COLUMNS.map(spec => spec.key));
@@ -749,6 +750,43 @@ function createDatabaseIndexEngine(deps) {
     }
 
     /**
+     * 详情列定位（v3.0.0 迭代5 用户定稿）：详情深链是数据库 → 产品卡的主入口，
+     * 固定紧跟主键（第 2 列）。内核无 HTTP 列排序通道，位移采用「移除 + 紧贴
+     * 主键重加」实现（列 keyID 更换，回写 indexDbKeys；格值由当轮 cell diff
+     * 重写，投影语义无损）。仅当详情列已存在但位置不对时执行——新库按列规格
+     * 顺序天然就位；用户自加的列整体右移一位，数据与定义不动。
+     */
+    async function ensureDetailColumnPosition(avId, settings, rendered, keyIds, options) {
+        const detailKeyId = keyIds && keyIds.detail ? String(keyIds.detail) : '';
+        if (!detailKeyId) return null;
+        const cols = Array.isArray(rendered.columns) ? rendered.columns : [];
+        const primaryCol = cols.find(column => column && column.type === 'block');
+        const detailCol = cols.find(column => column && String(column.id) === detailKeyId);
+        if (!primaryCol || !detailCol) return null;
+        if (cols.indexOf(detailCol) === cols.indexOf(primaryCol) + 1) return null;
+        await callApi('/api/av/removeAttributeViewKey', { avID: avId, keyID: detailCol.id }, options);
+        const newKeyID = generateSiYuanStyleId();
+        await callApi('/api/av/addAttributeViewKey', {
+            avID: avId, keyID: newKeyID, keyName: t('dbColDetail', '详情'), keyType: 'url',
+            keyIcon: '', previousKeyID: String(primaryCol.id),
+        }, options);
+        // 回读验证（内核事务可能静默 no-op，必须回读确认位置与列存在）。
+        const after = await callApi('/api/av/renderAttributeView', {
+            id: avId, page: 1, pageSize: DB_INDEX_RENDER_PAGE_SIZE,
+        }, options);
+        const afterCols = Array.isArray(((after || {}).view || {}).columns) ? after.view.columns : [];
+        const afterPrimary = afterCols.find(column => column && column.type === 'block');
+        const afterDetail = afterCols.find(column => column && String(column.id) === newKeyID);
+        const ok = !!(afterPrimary && afterDetail
+            && afterCols.indexOf(afterDetail) === afterCols.indexOf(afterPrimary) + 1);
+        if (!ok) {
+            safeLog('detail column reposition verify failed, will retry next sync');
+            return null;
+        }
+        return newKeyID;
+    }
+
+    /**
      * 废列清理：indexDbKeys 里已不在当前列规格的 key（历史版本遗留列），
      * 按引擎自己记录的 keyID 精确移除；keyID 对不上的仅清记录不动列。
      * 只触发一次——清理后 indexDbKeys 不再含规格外 key。
@@ -897,10 +935,13 @@ function createDatabaseIndexEngine(deps) {
                 const spec = specByKey.get(resolved.missingKeys[i]);
                 if (!spec) continue;
                 const keyID = generateSiYuanStyleId();
+                // 迭代5：详情列固定紧跟主键（第 2 列）；其余列仍串行接在末列。
+                const prevForSpec = spec.key === 'detail' && blockKey
+                    ? String(blockKey.id) : previousKeyID;
                 try {
                     await callApi('/api/av/addAttributeViewKey', {
                         avID: avId, keyID: keyID, keyName: t(spec.nameKey, spec.fallback),
-                        keyType: spec.type, keyIcon: '', previousKeyID: previousKeyID,
+                        keyType: spec.type, keyIcon: '', previousKeyID: prevForSpec,
                     }, options);
                 } catch (error) {
                     safeLog('re-add column failed:', spec.key, error && error.message);
@@ -938,6 +979,18 @@ function createDatabaseIndexEngine(deps) {
         catch (error) { safeLog('database naming maintenance failed:', error && error.message); }
         try { await ensureDateColumnFormat(avId, resolved.keyIds, options); }
         catch (error) { safeLog('date format maintenance failed:', error && error.message); }
+        // 详情列位移（迭代5）：详情不在主键后 → 移除 + 紧贴主键重加 + 回写 keyID。
+        try {
+            const movedDetailKeyId = await ensureDetailColumnPosition(avId, settings, rendered, resolved.keyIds, options);
+            if (movedDetailKeyId) {
+                const nextPersisted = persistedKeyIds(settings);
+                nextPersisted.detail = movedDetailKeyId;
+                await saveSettings({ indexDbKeys: nextPersisted });
+                settings.indexDbKeys = nextPersisted;
+                rendered = await renderAllRows(avId, options);
+                resolved.keyIds = resolveColumnKeys(rendered.columns, { indexDbKeys: nextPersisted }).keyIds;
+            }
+        } catch (error) { safeLog('detail column position failed:', error && error.message); }
         if (created || cleanupRan) {
             try { await moveCarrierAfterHeader(docId, carrierBlockId, options); }
             catch (error) { safeLog('carrier layout failed:', error && error.message); }

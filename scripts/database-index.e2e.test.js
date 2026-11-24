@@ -148,6 +148,10 @@ async function main() {
     const dateKeys = av.av.keyValues.filter(kv => kv.key.type === 'date');
     assert('date columns pure-date format', dateKeys.length === 3
         && dateKeys.every(kv => kv.key.dateFormat === 'year-month-day'));
+    const viewStruct = await renderRows();
+    const primaryIdx1 = viewStruct.columns.findIndex(c => c.type === 'block');
+    const detailIdx1 = viewStruct.columns.findIndex(c => c.name === '详情');
+    assert('detail column right after primary (position 2)', primaryIdx1 === 0 && detailIdx1 === 1);
     const children = await api('/api/block/getChildBlocks', { id: docId });
     const childIds = children.map(node => String(node.id));
     const headerIndex = childIds.indexOf(String(headerId));
@@ -231,6 +235,37 @@ async function main() {
     const avAfterMigrate = await api('/api/av/getAttributeView', { id: settings.indexAvId });
     assert('stale 日均 column removed by migration', avAfterMigrate.av.keyValues.every(kv => kv.key.name !== '日均'));
     assert('indexDbKeys cleaned', !settings.indexDbKeys.dailyCost);
+
+    // 8b) 详情列位移迁移（迭代5 用户定稿：详情固定第 2 列）。模拟旧库详情在末位：
+    //     手工把详情列移到末列（换 keyID）并登记，下一轮同步引擎应自动位移回
+    //     主键后，回写新 keyID 并重写格值。
+    {
+        const viewDisp = await renderRows();
+        const primaryColDisp = viewDisp.columns.find(c => c.type === 'block');
+        const detailColDisp = viewDisp.columns.find(c => c.name === '详情');
+        const lastColDisp = viewDisp.columns[viewDisp.columns.length - 1];
+        const newDispKeyId = '20261124000000-detai01';
+        await api('/api/av/removeAttributeViewKey', { avID: settings.indexAvId, keyID: detailColDisp.id });
+        await api('/api/av/addAttributeViewKey', {
+            avID: settings.indexAvId, keyID: newDispKeyId, keyName: '详情', keyType: 'url',
+            keyIcon: '', previousKeyID: String(lastColDisp.id),
+        });
+        settings.indexDbKeys.detail = newDispKeyId;
+        const rDisp = await engine.syncNow({ manual: true, force: true });
+        console.log('sync#3b (detail reposition):', JSON.stringify(rDisp));
+        const viewReloc = await renderRows();
+        const primaryIdx = viewReloc.columns.findIndex(c => c.type === 'block');
+        const detailIdx = viewReloc.columns.findIndex(c => c.name === '详情');
+        assert('detail column relocated right after primary', primaryIdx === 0 && detailIdx === 1);
+        assert('detail new keyID persisted', settings.indexDbKeys.detail
+            && settings.indexDbKeys.detail !== newDispKeyId);
+        const viewRelocRows = viewReloc.rows.map(row => {
+            const cell = row.cells.map(c => c.value).find(v => v && String(v.keyID) === String(settings.indexDbKeys.detail));
+            return cell ? ((cell.url || {}).content || '') : '';
+        });
+        assert('detail cells rewritten after reposition', viewRelocRows.every(content =>
+            content.indexOf('siyuan://plugins/siyuan-plugin-asset-management/asset?id=') === 0));
+    }
 
     // 9) 历史绑定行迁移（v3.0.0 迭代1-3 遗留形态）：手工给 A1 锚块绑一行，
     //    引擎应按行 ID 移除该绑行且【锚块文本行毫发无损】——迁移安全性关键断言。
