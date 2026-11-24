@@ -2,19 +2,23 @@
 /**
  * v3.0.0 索引数据库化 —— 资产索引文档数据库投影引擎（database-index engine）。
  *
- * 职责：当 settings.indexDatabaseEnabled === true（默认开）时，在索引文档内
+ * 职责：索引启用期间常驻维护（v3.0.0 迭代4 起无任何展示开关），在索引文档内
  * 维护一个思源数据库（属性视图）作为纯展示投影：表格 + 画廊双视图，每个
- * 资产一行（绑定行），只写固定稳定属性列（状态 / 类型 / 购入 / 到期 / 退役
+ * 资产一行（独立行），只写固定稳定属性列（状态 / 类型 / 购入 / 到期 / 退役
  * / 币种 / 标签 / 品牌 / 途径）。日均 / 剩余这类随时间与流水漂移的计算列，
  * 以及期望价 / 封面 / 详情（文本行与产品卡已承载）均不入库
  * （v3.0.0 迭代2/3 用户决策）。文本行由 note-link 引擎永远保持经典长格式
  * （双链锚点层），本引擎只是叠加的展示层，两者常开并存。
  *
- * 架构铁律（Phase 0 内核实测结论，kernel 3.8.10）：
- *   1. 绑定行：行通过 /api/av/addAttributeViewBlocks srcs [{id: 锚块ID,
- *      isDetached: false}] 绑定到锚点段落块（note-link 引擎维护的文本行）。
- *      行 ID ≠ 锚块 ID，映射用 /api/av/getAttributeViewItemIDsByBoundIDs
- *      每轮重建，零持久化。锚块被删 → 绑定行自动消失（内核行为，已实测）。
+ * 架构铁律（内核实测结论，kernel 3.8.10）：
+ *   1. 独立行（迭代4 定稿，替代早期绑定行方案）：行通过
+ *      /api/av/addAttributeViewBlocks srcs [{isDetached: true, content: 资产名}]
+ *      创建——主键格只存资产名短文本。绑定行方案已弃用：内核强制「绑定行主键格
+ *      = 绑定块内容」，完整长文本行与短主键显示不可兼得。行 ↔ 资产映射持久化
+ *      在 settings.indexRowIds（assetId → rowId，新建键），资产改名不换行、
+ *      主键格随 diff 重写（动态更新）；引擎行只认映射，用户自加的悬浮行
+ *      （不在映射）永不触碰；历史绑定行首轮同步自动迁移为独立行（按行 ID
+ *      移除 + 重建，E2E 断言保护锚块不被误删）。
  *   2. 主数据不变：插件主数据仍是 petal 独立 JSON；本引擎只写投影，可随时
  *      全量重建。不触碰 FORMAL_SCHEMA，不触碰用户自加的列 / 视图 / 筛选。
  *   3. 路由事实：kernel 3.8.x 只有 /api/av/* 族（/api/attributeView/* 不存在）；
@@ -26,6 +30,8 @@
  *      里持久化的 indexDbKeys 优先解析 keyID，缺失时按列名匹配兜底。
  *   5. 主键列名：思源无 HTTP 改列名通道（MCP key_update 走进程内调用），
  *      默认主键列名「主键」保留，用户可自行改名，本引擎永不覆写列名。
+ *      主键格只写 content，永不写 block.id——内核对带 id 的块格会强制同步
+ *      所引块全文，短名显示会被冲掉。
  *   6. 防递归：syncNow 全程持有 syncing 标志（与 note-link 引擎同款守卫）。
  *      saveSettings 回写 avId/carrierId 时宿主 _onDataCommitted 触发的
  *      scheduleSync 会被 syncing 守卫 no-op。
@@ -236,6 +242,30 @@ async function renderAllRows(avId, options) {
     return { columns: columns, rows: rows, views: views, viewID: viewID, name: name, rowCount: rowCount };
 }
 
+/**
+ * settings.indexRowIds 装载：{assetId → rowId} 白名单归一（迭代4 独立行映射）。
+ * assetId 为插件资产 id（uuid 形态），rowId 必须是合法思源 ID；脏条目直接丢弃。
+ */
+function persistedRowIds(settings) {
+    const source = settings && typeof settings.indexRowIds === 'object' && settings.indexRowIds
+        ? settings.indexRowIds : {};
+    const resolved = {};
+    Object.keys(source).forEach(assetId => {
+        if (!/^[0-9a-z-]+$/.test(String(assetId))) return;
+        const rowId = normalizeSiYuanId(source[assetId]);
+        if (rowId) resolved[String(assetId)] = rowId;
+    });
+    return resolved;
+}
+
+/** 识别绑定行：块格带 block.id 即绑行（独立行主键永不写 id）。返回绑定块 ID 或 null。 */
+function boundRowBlockId(row) {
+    const cell = (Array.isArray(row && row.cells) ? row.cells : [])
+        .map(item => item && item.value)
+        .find(value => value && value.type === 'block' && value.block && value.block.id);
+    return cell ? normalizeSiYuanId(cell.block.id) : null;
+}
+
 /** 单元格当前值 → 可比较字符串（按列类型归一）。 */
 function comparableCellValue(cellValue, type) {
     const value = cellValue && typeof cellValue === 'object' ? cellValue : {};
@@ -263,6 +293,11 @@ function comparableCellValue(cellValue, type) {
     if (type === 'url') {
         const url = value.url && typeof value.url === 'object' ? value.url : {};
         return String(url.content || '').trim();
+    }
+    if (type === 'block') {
+        // 独立行主键：只比 content（引擎从不写 block.id，绑行防御由 runSync 行过滤保证）。
+        const block = value.block && typeof value.block === 'object' ? value.block : {};
+        return String(block.content || '').trim();
     }
     return '';
 }
@@ -321,6 +356,8 @@ function directoryRefLabel(map, id) {
 /**
  * 构建单资产全部期望单元格。
  * 返回 [{ key, type, value }]；value 已是思源 value 载荷。
+ * ctx.primaryKeyId 提供时首格为主键（block 列，独立行语义只存资产名短文本，
+ * 资产改名随 diff 自动跟随——动态更新保障之一）。
  */
 function buildDesiredCells(asset, ctx) {
     const context = ctx || {};
@@ -328,7 +365,16 @@ function buildDesiredCells(asset, ctx) {
     const domain = context.domain || {};
     const today = context.today || todayISO();
     const keyIds = context.keyIds || {};
+    const primaryKeyId = context.primaryKeyId;
     const cells = [];
+
+    const primaryName = sanitizeCellText(asset && asset.name);
+    if (primaryKeyId && primaryName) {
+        cells.push({
+            key: '__primary__', keyId: String(primaryKeyId), type: 'block',
+            value: { type: 'block', block: { content: primaryName } },
+        });
+    }
 
     const specByKey = new Map(DB_INDEX_COLUMNS.map(spec => [spec.key, spec]));
     function push(key, desired) {
@@ -417,7 +463,6 @@ function buildDesiredCells(asset, ctx) {
  * @param {function} deps.saveSettings             (patch) => Promise<boolean>，宿主 Object.assign 合并保存
  * @param {function} deps.getAssets                () => formal-v2 资产数组
  * @param {function} deps.getDomain                () => {financialEvents, subscriptionPeriods, prepaidTransactions, tags, dimensions}
- * @param {function} deps.getAssetAnchorBlockId    (asset) => Promise<blockId|null>，wishlist 经属性 SQL 定位（宿主接 noteLink.getAssetIndexBlockId）
  * @param {function} [deps.fetcher]                (path, options) => Promise<Response>
  * @param {function} [deps.t]                      i18n (key, fallback) => string
  * @param {function} [deps.log]                    日志输出（默认 console.warn）
@@ -429,8 +474,6 @@ function createDatabaseIndexEngine(deps) {
     const saveSettings = typeof d.saveSettings === 'function' ? d.saveSettings : () => Promise.resolve(false);
     const getAssets = typeof d.getAssets === 'function' ? d.getAssets : () => [];
     const getDomain = typeof d.getDomain === 'function' ? d.getDomain : () => ({});
-    const getAssetAnchorBlockId = typeof d.getAssetAnchorBlockId === 'function'
-        ? d.getAssetAnchorBlockId : () => Promise.resolve(null);
     if (typeof d.fetcher === 'function') engineFetcher = d.fetcher;
     const t = typeof d.t === 'function' ? d.t : (key, fallback) => (fallback != null ? fallback : key);
     const log = typeof d.log === 'function' ? d.log : function () {
@@ -441,6 +484,7 @@ function createDatabaseIndexEngine(deps) {
     const state = {
         timer: null, syncing: false, disposed: false,
         lastSyncAt: null, lastError: null, lastCellSyncDate: null, rowCount: 0,
+        primaryKeyId: null, // 主键列 ID（宿主主键点击委托判定用；runSync 刷新）
     };
 
     function safeLog() {
@@ -888,12 +932,19 @@ function createDatabaseIndexEngine(deps) {
             try { await moveCarrierAfterHeader(docId, carrierBlockId, options); }
             catch (error) { safeLog('carrier layout failed:', error && error.message); }
         }
-        return { avId: avId, carrierBlockId: carrierBlockId, keyIds: resolved.keyIds, rendered: rendered, created: created };
+        // 主键列 ID（block 类型列）：独立行主键格 diff 需要；找不到则主键不参与 diff（安全降级）。
+        const primaryColumn = (Array.isArray(rendered.columns) ? rendered.columns : [])
+            .find(column => column && column.type === 'block');
+        return {
+            avId: avId, carrierBlockId: carrierBlockId, keyIds: resolved.keyIds,
+            primaryKeyId: primaryColumn && primaryColumn.id ? String(primaryColumn.id) : null,
+            rendered: rendered, created: created,
+        };
     }
 
-    // ---- 锚点与行 ----
+    // ---- 行与迁移 ----
 
-    /** 文档内批量验存锚块 ID（分块 SQL）。返回 Set。 */
+    /** 文档内批量验存块 ID（分块 SQL）。返回 Set。 */
     async function queryLiveBlockIds(ids, docId, options) {
         const live = new Set();
         const chunks = chunkArray(ids, DB_INDEX_SQL_CHUNK);
@@ -905,75 +956,42 @@ function createDatabaseIndexEngine(deps) {
         return live;
     }
 
-    /** 绑定映射查询（锚块 ID → 行 ID），分块聚合。 */
-    async function queryBoundItemMap(avId, anchorIds, options) {
-        const map = new Map();
-        const chunks = chunkArray(anchorIds, DB_INDEX_SQL_CHUNK);
-        for (let i = 0; i < chunks.length; i++) {
-            const data = await callApi('/api/av/getAttributeViewItemIDsByBoundIDs', {
-                avID: avId, blockIDs: chunks[i],
-            }, options);
-            const payload = data && typeof data === 'object' ? data : {};
-            Object.keys(payload).forEach(blockId => {
-                const rowId = normalizeSiYuanId(payload[blockId]);
-                if (rowId) map.set(String(blockId), rowId);
-            });
-        }
-        return map;
-    }
-
-    /** 绑行（批量 srcs；失败降级为逐行）。返回成功绑定的锚块 ID 数组。 */
-    async function addBoundRows(avId, anchorIds, options) {
-        const srcs = anchorIds.map(id => ({ id: id, isDetached: false }));
+    /** 独立行创建（批量 srcs；失败降级为逐行）。content 直接落主键（资产名短文本）。 */
+    async function addDetachedRows(avId, names, options) {
+        const srcs = names.map(name => ({ isDetached: true, content: String(name || '') }));
         try {
             await callApi('/api/av/addAttributeViewBlocks', { avID: avId, srcs: srcs }, options);
-            return anchorIds;
+            return srcs.length;
         } catch (error) {
-            safeLog('batch addBoundRows failed, fallback to per-row:', error && error.message);
+            safeLog('batch addDetachedRows failed, fallback to per-row:', error && error.message);
         }
-        const added = [];
-        for (let i = 0; i < anchorIds.length; i++) {
+        let added = 0;
+        for (let i = 0; i < srcs.length; i++) {
             try {
-                await callApi('/api/av/addAttributeViewBlocks', {
-                    avID: avId, srcs: [{ id: anchorIds[i], isDetached: false }],
-                }, options);
-                added.push(anchorIds[i]);
+                await callApi('/api/av/addAttributeViewBlocks', { avID: avId, srcs: [srcs[i]] }, options);
+                added += 1;
             } catch (rowError) {
-                safeLog('addBoundRows failed for', anchorIds[i], rowError && rowError.message);
+                safeLog('addDetachedRows failed:', srcs[i] && srcs[i].content, rowError && rowError.message);
             }
         }
         return added;
     }
 
-    /** 孤儿绑定行清理：行绑定块已不在索引文档 → 移除行（用户自绑的文档外块不动）。 */
-    async function removeOrphanRows(rendered, liveAnchorIds, docId, options) {
-        const rows = Array.isArray(rendered.rows) ? rendered.rows : [];
-        const anchorSet = new Set(liveAnchorIds);
-        const candidates = [];
-        rows.forEach(row => {
-            if (!row || !row.id) return;
-            const blockCell = (Array.isArray(row.cells) ? row.cells : [])
-                .map(cell => cell && cell.value)
-                .find(value => value && value.type === 'block' && value.block && value.block.id);
-            const boundBlockId = blockCell ? normalizeSiYuanId(blockCell.block.id) : null;
-            // 悬浮行（用户自建）一律不动；绑定到存活锚块的行是业务行。
-            if (!boundBlockId || anchorSet.has(boundBlockId)) return;
-            candidates.push({ rowId: String(row.id), boundBlockId: boundBlockId });
-        });
-        if (!candidates.length) return 0;
-        const liveUnknown = await queryLiveBlockIds(candidates.map(item => item.boundBlockId), docId, options);
-        const orphanRowIds = candidates.filter(item => !liveUnknown.has(item.boundBlockId))
-            .map(item => item.rowId);
-        for (let start = 0; start < orphanRowIds.length; start += DB_INDEX_SQL_CHUNK) {
+    /** 按行 ID 批量移除（历史绑行迁移 / 资产孤行清理），分块。返回成功提交数。 */
+    async function removeRows(avId, rowIds, options) {
+        let removed = 0;
+        const chunks = chunkArray(rowIds, DB_INDEX_SQL_CHUNK);
+        for (let i = 0; i < chunks.length; i++) {
             try {
                 await callApi('/api/av/removeAttributeViewBlocks', {
-                    avID: rendered.avId, srcIDs: orphanRowIds.slice(start, start + DB_INDEX_SQL_CHUNK),
+                    avID: avId, srcIDs: chunks[i],
                 }, options);
+                removed += chunks[i].length;
             } catch (error) {
-                safeLog('removeOrphanRows failed:', error && error.message);
+                safeLog('removeRows failed:', error && error.message);
             }
         }
-        return orphanRowIds.length;
+        return removed;
     }
 
     // ---- 单元格 diff 写入 ----
@@ -1010,7 +1028,6 @@ function createDatabaseIndexEngine(deps) {
         const opts = options || {};
         const settings = getSettings() || {};
         if (settings.indexEnabled !== true) return { ok: true, skipped: 'disabled' };
-        if (settings.indexDatabaseEnabled !== true) return { ok: true, skipped: 'databaseDisabled' };
         if (!opts.manual && settings.indexAutoSync === false) return { ok: true, skipped: 'autoSyncDisabled' };
         const docId = normalizeSiYuanId(settings.indexDocId);
         if (!docId) return { ok: true, skipped: 'unconfigured' };
@@ -1053,54 +1070,96 @@ function createDatabaseIndexEngine(deps) {
         const ensured = await ensureDatabase(docId, null, force);
         const avId = ensured.avId;
         state.rowCount = ensured.rendered.rowCount || 0;
+        state.primaryKeyId = ensured.primaryKeyId || null;
 
-        // 1) 锚点：owned 用实体 indexBlockId，wishlist 经宿主属性 SQL 定位。
+        // 1) 资产集合。独立行架构（迭代4）：不再解析锚点块——行 ↔ 资产映射
+        //    按 settings.indexRowIds 持久化对账，与文本行层彻底解耦。
         const assets = (Array.isArray(getAssets()) ? getAssets() : [])
             .filter(asset => asset && asset.id && /^[0-9a-z-]+$/.test(String(asset.id)));
-        const anchorByAssetId = new Map();
-        for (let i = 0; i < assets.length; i++) {
-            const asset = assets[i];
-            let anchorId = normalizeSiYuanId(asset.indexBlockId);
-            if (!anchorId) {
-                try { anchorId = normalizeSiYuanId(await getAssetAnchorBlockId(asset)); }
-                catch (error) { anchorId = null; }
-            }
-            if (anchorId) anchorByAssetId.set(String(asset.id), anchorId);
-        }
-        const allAnchorIds = Array.from(new Set(Array.from(anchorByAssetId.values())));
-        const liveAnchorIds = await queryLiveBlockIds(allAnchorIds, docId, null);
-        const liveAnchorByAssetId = new Map();
-        anchorByAssetId.forEach((anchorId, assetId) => {
-            if (liveAnchorIds.has(anchorId)) liveAnchorByAssetId.set(assetId, anchorId);
-        });
-
-        // 2) 行 diff：缺行批量绑。
-        let boundMap = await queryBoundItemMap(avId, Array.from(liveAnchorIds), null);
-        const missingAnchorIds = Array.from(liveAnchorIds).filter(anchorId => !boundMap.has(anchorId));
-        if (missingAnchorIds.length) {
-            await addBoundRows(avId, missingAnchorIds, null);
-            boundMap = await queryBoundItemMap(avId, Array.from(liveAnchorIds), null);
-        }
-
-        // 3) 行 fresh render（新增行只有 render 才可见）。
-        const rendered = await renderAllRows(avId, null);
-        state.rowCount = rendered.rowCount || 0;
-        rendered.avId = avId;
-        const removedOrphans = await removeOrphanRows(rendered, Array.from(liveAnchorIds), docId, null);
-
-        // 4) 单元格 diff。
         const domain = getDomain() || {};
-        const rowByRowId = new Map((rendered.rows || []).map(row => [String(row.id), row]));
+        const assetIds = new Set(assets.map(asset => String(asset.id)));
+
+        // 2) 行映射装载 + 历史绑定行迁移。
+        const rowMapping = persistedRowIds(settings);
+        let rendered = ensured.rendered;
+        const removedRowIds = new Set();
+
+        const boundRows = (rendered.rows || [])
+            .map(row => ({ rowId: String(row.id), boundBlockId: boundRowBlockId(row) }))
+            .filter(item => item.boundBlockId);
+        let migratedBoundRows = 0;
+        if (boundRows.length) {
+            // 只迁移绑定到本文档块的行（引擎旧绑行）；绑定文档外块的视为用户自绑，不动。
+            const liveInDoc = await queryLiveBlockIds(
+                boundRows.map(item => item.boundBlockId), docId, null);
+            const removable = boundRows
+                .filter(item => liveInDoc.has(item.boundBlockId))
+                .map(item => item.rowId);
+            if (removable.length) {
+                migratedBoundRows = await removeRows(avId, removable, null);
+                removable.forEach(rowId => removedRowIds.add(rowId));
+            }
+        }
+
+        // 3) 映射对账：行已消失的条目剔除；资产已删的条目 → 删行 + 清映射
+        //    （行随资产走：数据库投影始终如实反映插件主数据）。
+        const validMapping = {};
+        Object.keys(rowMapping).forEach(assetId => {
+            const rowId = rowMapping[assetId];
+            if (!removedRowIds.has(rowId) && (rendered.rows || []).some(row => String(row.id) === rowId)) {
+                validMapping[assetId] = rowId;
+            }
+        });
+        let removedOrphanRows = 0;
+        const orphanAssetIds = Object.keys(validMapping).filter(assetId => !assetIds.has(assetId));
+        if (orphanAssetIds.length) {
+            removedOrphanRows = await removeRows(
+                avId, orphanAssetIds.map(assetId => validMapping[assetId]), null);
+            orphanAssetIds.forEach(assetId => {
+                removedRowIds.add(validMapping[assetId]);
+                delete validMapping[assetId];
+            });
+        }
+
+        // 4) 缺行创建：独立行 content 直接落主键（资产名短文本）。
+        const survivingRows = (rendered.rows || []).filter(row => !removedRowIds.has(String(row.id)));
+        const knownRowIds = new Set(survivingRows.map(row => String(row.id)));
+        let addedRows = 0;
+        const unmappedAssets = assets.filter(asset => !validMapping[String(asset.id)]);
+        if (unmappedAssets.length) {
+            addedRows = await addDetachedRows(
+                avId, unmappedAssets.map(asset => sanitizeCellText(asset && asset.name)), null);
+            rendered = await renderAllRows(avId, null);
+            // 新出现且未被映射占用的行 → 按资产顺序分配；行身份由映射与逐格写死
+            // 承载，名称重复不影响正确性（主键格随后 diff 归一）。
+            const freshRows = (rendered.rows || []).filter(row => !knownRowIds.has(String(row.id)));
+            let cursor = 0;
+            for (let i = 0; i < unmappedAssets.length && cursor < freshRows.length; i++) {
+                validMapping[String(unmappedAssets[i].id)] = String(freshRows[cursor++].id);
+            }
+        }
+
+        // 5) 映射持久化（有变化才写，避免无谓的设置落盘）。
+        if (JSON.stringify(rowMapping) !== JSON.stringify(validMapping)) {
+            await saveSettings({ indexRowIds: validMapping });
+            settings.indexRowIds = validMapping;
+        }
+
+        // 6) 单元格 diff（含主键改名跟随）。
+        //    绑行防御：永不写带 block.id 的绑定行——万一迁移移除失败，残留绑行的
+        //    主键写入会被内核同步进锚块文本，破坏用户长文本行。
+        const rowById = new Map(survivingRows.concat(
+            addedRows ? (rendered.rows || []) : []
+        ).map(row => [String(row.id), row]));
         const updates = [];
         let compared = 0;
-        liveAnchorByAssetId.forEach((anchorId, assetId) => {
-            const rowId = boundMap.get(anchorId);
-            const row = rowByRowId.get(rowId);
-            if (!row) return;
-            const asset = assets.find(item => String(item.id) === assetId);
-            if (!asset) return;
+        assets.forEach(asset => {
+            const rowId = validMapping[String(asset.id)];
+            const row = rowById.get(rowId);
+            if (!row || boundRowBlockId(row)) return;
             const desired = buildDesiredCells(asset, {
                 today: today, domain: domain, t: t, keyIds: ensured.keyIds,
+                primaryKeyId: ensured.primaryKeyId,
             });
             const currentCells = rowCellMap(row);
             desired.forEach(cell => {
@@ -1115,13 +1174,15 @@ function createDatabaseIndexEngine(deps) {
         });
         const written = await writeCellUpdates(avId, updates, null);
         state.lastCellSyncDate = today;
+        state.rowCount = rendered.rowCount || 0;
 
         return {
             ok: true, state: 'ready', docId: docId, avId: avId,
             stats: {
-                assets: liveAnchorByAssetId.size,
-                addedRows: missingAnchorIds.length,
-                removedOrphanRows: removedOrphans,
+                assets: assets.length,
+                addedRows: addedRows,
+                migratedBoundRows: migratedBoundRows,
+                removedOrphanRows: removedOrphanRows,
                 comparedCells: compared,
                 writtenCells: written,
                 forced: force,
@@ -1160,8 +1221,9 @@ function createDatabaseIndexEngine(deps) {
         try {
             if (state.disposed || state.syncing || state.timer) return;
             const settings = getSettings() || {};
-            if (settings.indexEnabled !== true || settings.indexDatabaseEnabled !== true
-                || settings.indexAutoSync === false || !normalizeSiYuanId(settings.indexDocId)) return;
+            // 迭代4：数据库常驻（无展示开关），索引启用 + 自动同步开即调度。
+            if (settings.indexEnabled !== true || settings.indexAutoSync === false
+                || !normalizeSiYuanId(settings.indexDocId)) return;
             state.timer = setTimeout(function () {
                 state.timer = null;
                 if (state.disposed) return;
@@ -1179,7 +1241,6 @@ function createDatabaseIndexEngine(deps) {
     function getStatus() {
         const settings = getSettings() || {};
         return {
-            display: settings.indexDatabaseEnabled === true,
             configured: !!normalizeSiYuanId(settings.indexAvId),
             avId: normalizeSiYuanId(settings.indexAvId),
             carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
@@ -1196,6 +1257,7 @@ function createDatabaseIndexEngine(deps) {
             lastSyncAt: state.lastSyncAt,
             lastError: state.lastError,
             rowCount: state.rowCount,
+            primaryKeyId: state.primaryKeyId,
         };
     }
 
@@ -1216,14 +1278,13 @@ function createDatabaseIndexEngine(deps) {
     async function inspect() {
         const settings = getSettings() || {};
         const base = {
-            display: settings.indexDatabaseEnabled === true,
             enabled: settings.indexEnabled === true,
             docId: normalizeSiYuanId(settings.indexDocId),
             avId: normalizeSiYuanId(settings.indexAvId),
             carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
             ready: false, rowCount: 0, lastSyncAt: state.lastSyncAt, lastError: state.lastError,
         };
-        if (!base.display || !base.enabled || !base.docId) return base;
+        if (!base.enabled || !base.docId) return base;
         try {
             const live = base.carrierBlockId && base.avId
                 && await verifyCarrierBlock(base.carrierBlockId, base.avId, null);
@@ -1269,6 +1330,8 @@ module.exports = {
     extractAvIdFromKramdown: extractAvIdFromKramdown,
     generateSiYuanStyleId: generateSiYuanStyleId,
     normalizeSiYuanId: normalizeSiYuanId,
+    persistedRowIds: persistedRowIds,
+    boundRowBlockId: boundRowBlockId,
     quoteSqlString: quoteSqlString,
     ymdToLocalMidnightMs: ymdToLocalMidnightMs,
 };

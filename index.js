@@ -8,16 +8,18 @@
  *
  * v3.0.0（索引数据库化 —— 索引文档升级为思源数据库投影）：
  *   - 新增 api/database-index.js：createDatabaseIndexEngine 在索引文档内维护思源
- *       数据库（属性视图）作为纯展示投影——表格 + 画廊双视图，每个资产一行（绑定行），
+ *       数据库（属性视图）作为纯展示投影——表格 + 画廊双视图，每个资产一行（独立行），
  *       固定稳定列（状态 / 类型 / 购入 / 到期 / 退役 / 币种 / 标签 / 品牌 / 途径）
  *       由引擎单向写入；日均 / 剩余 / 期望价 / 封面 / 详情不入库（迭代2/3 精简）
- *   - 绑定行架构：数据库行绑定 note-link 引擎维护的锚点段落块
- *       （/api/av/addAttributeViewBlocks srcs [{id, isDetached: false}]），
- *       行 ID ≠ 锚块 ID，映射经 getAttributeViewItemIDsByBoundIDs 每轮重建零持久化；
- *       锚块被删 → 行自动消失（内核行为），双链 / 块引用 / 点击拦截全链路零破坏
- *   - 数据库展示开关：settings.indexDatabaseEnabled（默认开）——文本行永远
- *       保持 v2.7 经典长格式（双链锚点层），数据库为纯展示投影常开叠加，
- *       不再有形态切换；设置页「笔记索引」卡片提供开关
+ *   - 独立行架构（迭代4 定稿）：行 srcs [{isDetached: true, content: 资产名}]，
+ *       主键只存资产名短文本（迭代3 实测：绑定行内核强制「主键格 = 块内容」，
+ *       长文本行 + 短主键不可兼得，故弃用绑行）；行 ↔ 资产映射持久化在
+ *       settings.indexRowIds，改名不换行、格值随 diff 跟随（动态更新）；
+ *       历史绑定行首轮同步自动迁移，用户自加悬浮行永不触碰
+ *   - 数据库常驻（迭代4）：无任何展示开关，索引启用即维护；文本行永远保持
+ *       v2.7 经典长格式（双链锚点层），两层常开并存
+ *   - 主键点击 → 产品卡（迭代4）：文档渲染层事件委托命中本引擎 av + 映射行
+ *       主键格即打开产品卡（独立行无内核跳转，插件 UI 层补齐入口）
  *   - 列 keyID 持久化（settings.indexDbKeys）：建列显式生成合法 ID + 读回回写，
  *       同步按 keyID 解析（列名匹配兜底）；主键列名保留内核默认「主键」，
  *       用户可自行改名，引擎永不覆写列名；用户自加的列 / 视图 / 筛选不触碰
@@ -5761,7 +5763,7 @@ const FORMAL_BACKUP_SETTING_KEYS = Object.freeze([
     'customTagColors',
     'indexEnabled', 'indexNotebookId', 'indexDocPath', 'indexDocId',
     'indexAutoSync', 'indexIncludeCover',
-    'indexDatabaseEnabled', 'indexAvId', 'indexCarrierBlockId', 'indexDbKeys',
+    'indexAvId', 'indexCarrierBlockId', 'indexDbKeys', 'indexRowIds',
     'exchangeRateAutoRefresh',
     'rememberedFilters',
     'aiEnabled', 'aiPrivacyScope', 'aiIncludeFinancial', 'aiIncludeNotes', 'aiMaxAssets', 'aiLanguage',
@@ -6540,10 +6542,10 @@ function validateFormalBackupSettings(value, allowStorageMetadata) {
         indexDocId: normalized.indexDocId,
         indexAutoSync: normalized.indexAutoSync,
         indexIncludeCover: normalized.indexIncludeCover,
-        indexDatabaseEnabled: normalized.indexDatabaseEnabled,
         indexAvId: normalized.indexAvId,
         indexCarrierBlockId: normalized.indexCarrierBlockId,
         indexDbKeys: cloneStorageSnapshot(normalized.indexDbKeys),
+        indexRowIds: cloneStorageSnapshot(normalized.indexRowIds),
         exchangeRateAutoRefresh: normalized.exchangeRateAutoRefresh,
         rememberedFilters: cloneStorageSnapshot(normalized.rememberedFilters),
         aiEnabled: normalized.aiEnabled,
@@ -6706,10 +6708,10 @@ const DEFAULT_SETTINGS = Object.freeze(Object.assign({
     indexDocId: '',
     indexAutoSync: true,
     indexIncludeCover: false,
-    indexDatabaseEnabled: true,
     indexAvId: '',
     indexCarrierBlockId: '',
     indexDbKeys: null,
+    indexRowIds: null,
     exchangeRateAutoRefresh: true,
     rememberedFilters: null,
 }, AGENT_DEFAULT_SETTINGS, {
@@ -7530,6 +7532,24 @@ function normalizeIndexDbKeys(raw) {
     return any ? normalized : null;
 }
 
+function normalizeIndexRowIds(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const validDocumentId = value => /^[0-9]{14}-[a-z0-9]{7}$/.test(String(value || '').trim())
+        ? String(value).trim() : null;
+    const normalized = {};
+    let any = false;
+    Object.keys(raw).forEach(assetId => {
+        const key = String(assetId || '').trim();
+        if (!key || key.length > 128 || !/^[0-9a-z-]+$/.test(key)) return;
+        const rowId = validDocumentId(raw[assetId]);
+        if (!rowId) return;
+        normalized[key] = rowId;
+        any = true;
+        if (Object.keys(normalized).length >= 5000) return;
+    });
+    return any ? normalized : null;
+}
+
 function normalizeSettings(raw) {
     if (!raw || typeof raw !== 'object') return Object.assign({}, DEFAULT_SETTINGS);
     const migrated = raw;
@@ -7574,10 +7594,10 @@ function normalizeSettings(raw) {
         indexDocId: validDocumentId(migrated.indexDocId) || '',
         indexAutoSync: migrated.indexAutoSync !== false,
         indexIncludeCover: migrated.indexIncludeCover === true,
-        indexDatabaseEnabled: migrated.indexDatabaseEnabled !== false,
         indexAvId: validDocumentId(migrated.indexAvId) || '',
         indexCarrierBlockId: validDocumentId(migrated.indexCarrierBlockId) || '',
         indexDbKeys: normalizeIndexDbKeys(migrated.indexDbKeys),
+        indexRowIds: normalizeIndexRowIds(migrated.indexRowIds),
         exchangeRateAutoRefresh: migrated.exchangeRateAutoRefresh !== false,
         rememberedFilters: normalizeRememberedFilters(migrated.rememberedFilters),
         ...normalizeAgentSettings(migrated),
@@ -8977,6 +8997,23 @@ async function renderAllRows(avId, options) {
     }
     return { columns: columns, rows: rows, views: views, viewID: viewID, name: name, rowCount: rowCount };
 }
+function persistedRowIds(settings) {
+    const source = settings && typeof settings.indexRowIds === 'object' && settings.indexRowIds
+        ? settings.indexRowIds : {};
+    const resolved = {};
+    Object.keys(source).forEach(assetId => {
+        if (!/^[0-9a-z-]+$/.test(String(assetId))) return;
+        const rowId = normalizeSiYuanId(source[assetId]);
+        if (rowId) resolved[String(assetId)] = rowId;
+    });
+    return resolved;
+}
+function boundRowBlockId(row) {
+    const cell = (Array.isArray(row && row.cells) ? row.cells : [])
+        .map(item => item && item.value)
+        .find(value => value && value.type === 'block' && value.block && value.block.id);
+    return cell ? normalizeSiYuanId(cell.block.id) : null;
+}
 function comparableCellValue(cellValue, type) {
     const value = cellValue && typeof cellValue === 'object' ? cellValue : {};
     if (type === 'select' || type === 'mSelect') {
@@ -9001,6 +9038,10 @@ function comparableCellValue(cellValue, type) {
     if (type === 'url') {
         const url = value.url && typeof value.url === 'object' ? value.url : {};
         return String(url.content || '').trim();
+    }
+    if (type === 'block') {
+        const block = value.block && typeof value.block === 'object' ? value.block : {};
+        return String(block.content || '').trim();
     }
     return '';
 }
@@ -9053,7 +9094,16 @@ function buildDesiredCells(asset, ctx) {
     const domain = context.domain || {};
     const today = context.today || todayISO();
     const keyIds = context.keyIds || {};
+    const primaryKeyId = context.primaryKeyId;
     const cells = [];
+
+    const primaryName = sanitizeCellText(asset && asset.name);
+    if (primaryKeyId && primaryName) {
+        cells.push({
+            key: '__primary__', keyId: String(primaryKeyId), type: 'block',
+            value: { type: 'block', block: { content: primaryName } },
+        });
+    }
 
     const specByKey = new Map(DB_INDEX_COLUMNS.map(spec => [spec.key, spec]));
     function push(key, desired) {
@@ -9129,8 +9179,6 @@ function createDatabaseIndexEngine(deps) {
     const saveSettings = typeof d.saveSettings === 'function' ? d.saveSettings : () => Promise.resolve(false);
     const getAssets = typeof d.getAssets === 'function' ? d.getAssets : () => [];
     const getDomain = typeof d.getDomain === 'function' ? d.getDomain : () => ({});
-    const getAssetAnchorBlockId = typeof d.getAssetAnchorBlockId === 'function'
-        ? d.getAssetAnchorBlockId : () => Promise.resolve(null);
     if (typeof d.fetcher === 'function') engineFetcher = d.fetcher;
     const t = typeof d.t === 'function' ? d.t : (key, fallback) => (fallback != null ? fallback : key);
     const log = typeof d.log === 'function' ? d.log : function () {
@@ -9141,6 +9189,7 @@ function createDatabaseIndexEngine(deps) {
     const state = {
         timer: null, syncing: false, disposed: false,
         lastSyncAt: null, lastError: null, lastCellSyncDate: null, rowCount: 0,
+        primaryKeyId: null, // 主键列 ID（宿主主键点击委托判定用；runSync 刷新）
     };
 
     function safeLog() {
@@ -9518,7 +9567,13 @@ async function ensureDatabase(docId, options, force) {
             try { await moveCarrierAfterHeader(docId, carrierBlockId, options); }
             catch (error) { safeLog('carrier layout failed:', error && error.message); }
         }
-        return { avId: avId, carrierBlockId: carrierBlockId, keyIds: resolved.keyIds, rendered: rendered, created: created };
+        const primaryColumn = (Array.isArray(rendered.columns) ? rendered.columns : [])
+            .find(column => column && column.type === 'block');
+        return {
+            avId: avId, carrierBlockId: carrierBlockId, keyIds: resolved.keyIds,
+            primaryKeyId: primaryColumn && primaryColumn.id ? String(primaryColumn.id) : null,
+            rendered: rendered, created: created,
+        };
     }
 
 async function queryLiveBlockIds(ids, docId, options) {
@@ -9531,69 +9586,39 @@ async function queryLiveBlockIds(ids, docId, options) {
         }
         return live;
     }
-async function queryBoundItemMap(avId, anchorIds, options) {
-        const map = new Map();
-        const chunks = chunkArray(anchorIds, DB_INDEX_SQL_CHUNK);
-        for (let i = 0; i < chunks.length; i++) {
-            const data = await callApi('/api/av/getAttributeViewItemIDsByBoundIDs', {
-                avID: avId, blockIDs: chunks[i],
-            }, options);
-            const payload = data && typeof data === 'object' ? data : {};
-            Object.keys(payload).forEach(blockId => {
-                const rowId = normalizeSiYuanId(payload[blockId]);
-                if (rowId) map.set(String(blockId), rowId);
-            });
-        }
-        return map;
-    }
-async function addBoundRows(avId, anchorIds, options) {
-        const srcs = anchorIds.map(id => ({ id: id, isDetached: false }));
+async function addDetachedRows(avId, names, options) {
+        const srcs = names.map(name => ({ isDetached: true, content: String(name || '') }));
         try {
             await callApi('/api/av/addAttributeViewBlocks', { avID: avId, srcs: srcs }, options);
-            return anchorIds;
+            return srcs.length;
         } catch (error) {
-            safeLog('batch addBoundRows failed, fallback to per-row:', error && error.message);
+            safeLog('batch addDetachedRows failed, fallback to per-row:', error && error.message);
         }
-        const added = [];
-        for (let i = 0; i < anchorIds.length; i++) {
+        let added = 0;
+        for (let i = 0; i < srcs.length; i++) {
             try {
-                await callApi('/api/av/addAttributeViewBlocks', {
-                    avID: avId, srcs: [{ id: anchorIds[i], isDetached: false }],
-                }, options);
-                added.push(anchorIds[i]);
+                await callApi('/api/av/addAttributeViewBlocks', { avID: avId, srcs: [srcs[i]] }, options);
+                added += 1;
             } catch (rowError) {
-                safeLog('addBoundRows failed for', anchorIds[i], rowError && rowError.message);
+                safeLog('addDetachedRows failed:', srcs[i] && srcs[i].content, rowError && rowError.message);
             }
         }
         return added;
     }
-async function removeOrphanRows(rendered, liveAnchorIds, docId, options) {
-        const rows = Array.isArray(rendered.rows) ? rendered.rows : [];
-        const anchorSet = new Set(liveAnchorIds);
-        const candidates = [];
-        rows.forEach(row => {
-            if (!row || !row.id) return;
-            const blockCell = (Array.isArray(row.cells) ? row.cells : [])
-                .map(cell => cell && cell.value)
-                .find(value => value && value.type === 'block' && value.block && value.block.id);
-            const boundBlockId = blockCell ? normalizeSiYuanId(blockCell.block.id) : null;
-            if (!boundBlockId || anchorSet.has(boundBlockId)) return;
-            candidates.push({ rowId: String(row.id), boundBlockId: boundBlockId });
-        });
-        if (!candidates.length) return 0;
-        const liveUnknown = await queryLiveBlockIds(candidates.map(item => item.boundBlockId), docId, options);
-        const orphanRowIds = candidates.filter(item => !liveUnknown.has(item.boundBlockId))
-            .map(item => item.rowId);
-        for (let start = 0; start < orphanRowIds.length; start += DB_INDEX_SQL_CHUNK) {
+async function removeRows(avId, rowIds, options) {
+        let removed = 0;
+        const chunks = chunkArray(rowIds, DB_INDEX_SQL_CHUNK);
+        for (let i = 0; i < chunks.length; i++) {
             try {
                 await callApi('/api/av/removeAttributeViewBlocks', {
-                    avID: rendered.avId, srcIDs: orphanRowIds.slice(start, start + DB_INDEX_SQL_CHUNK),
+                    avID: avId, srcIDs: chunks[i],
                 }, options);
+                removed += chunks[i].length;
             } catch (error) {
-                safeLog('removeOrphanRows failed:', error && error.message);
+                safeLog('removeRows failed:', error && error.message);
             }
         }
-        return orphanRowIds.length;
+        return removed;
     }
 
     function rowCellMap(row) {
@@ -9626,7 +9651,6 @@ async function removeOrphanRows(rendered, liveAnchorIds, docId, options) {
         const opts = options || {};
         const settings = getSettings() || {};
         if (settings.indexEnabled !== true) return { ok: true, skipped: 'disabled' };
-        if (settings.indexDatabaseEnabled !== true) return { ok: true, skipped: 'databaseDisabled' };
         if (!opts.manual && settings.indexAutoSync === false) return { ok: true, skipped: 'autoSyncDisabled' };
         const docId = normalizeSiYuanId(settings.indexDocId);
         if (!docId) return { ok: true, skipped: 'unconfigured' };
@@ -9666,50 +9690,83 @@ async function removeOrphanRows(rendered, liveAnchorIds, docId, options) {
         const ensured = await ensureDatabase(docId, null, force);
         const avId = ensured.avId;
         state.rowCount = ensured.rendered.rowCount || 0;
+        state.primaryKeyId = ensured.primaryKeyId || null;
 
         const assets = (Array.isArray(getAssets()) ? getAssets() : [])
             .filter(asset => asset && asset.id && /^[0-9a-z-]+$/.test(String(asset.id)));
-        const anchorByAssetId = new Map();
-        for (let i = 0; i < assets.length; i++) {
-            const asset = assets[i];
-            let anchorId = normalizeSiYuanId(asset.indexBlockId);
-            if (!anchorId) {
-                try { anchorId = normalizeSiYuanId(await getAssetAnchorBlockId(asset)); }
-                catch (error) { anchorId = null; }
-            }
-            if (anchorId) anchorByAssetId.set(String(asset.id), anchorId);
-        }
-        const allAnchorIds = Array.from(new Set(Array.from(anchorByAssetId.values())));
-        const liveAnchorIds = await queryLiveBlockIds(allAnchorIds, docId, null);
-        const liveAnchorByAssetId = new Map();
-        anchorByAssetId.forEach((anchorId, assetId) => {
-            if (liveAnchorIds.has(anchorId)) liveAnchorByAssetId.set(assetId, anchorId);
-        });
-
-        let boundMap = await queryBoundItemMap(avId, Array.from(liveAnchorIds), null);
-        const missingAnchorIds = Array.from(liveAnchorIds).filter(anchorId => !boundMap.has(anchorId));
-        if (missingAnchorIds.length) {
-            await addBoundRows(avId, missingAnchorIds, null);
-            boundMap = await queryBoundItemMap(avId, Array.from(liveAnchorIds), null);
-        }
-
-        const rendered = await renderAllRows(avId, null);
-        state.rowCount = rendered.rowCount || 0;
-        rendered.avId = avId;
-        const removedOrphans = await removeOrphanRows(rendered, Array.from(liveAnchorIds), docId, null);
-
         const domain = getDomain() || {};
-        const rowByRowId = new Map((rendered.rows || []).map(row => [String(row.id), row]));
+        const assetIds = new Set(assets.map(asset => String(asset.id)));
+
+        const rowMapping = persistedRowIds(settings);
+        let rendered = ensured.rendered;
+        const removedRowIds = new Set();
+
+        const boundRows = (rendered.rows || [])
+            .map(row => ({ rowId: String(row.id), boundBlockId: boundRowBlockId(row) }))
+            .filter(item => item.boundBlockId);
+        let migratedBoundRows = 0;
+        if (boundRows.length) {
+            const liveInDoc = await queryLiveBlockIds(
+                boundRows.map(item => item.boundBlockId), docId, null);
+            const removable = boundRows
+                .filter(item => liveInDoc.has(item.boundBlockId))
+                .map(item => item.rowId);
+            if (removable.length) {
+                migratedBoundRows = await removeRows(avId, removable, null);
+                removable.forEach(rowId => removedRowIds.add(rowId));
+            }
+        }
+
+        const validMapping = {};
+        Object.keys(rowMapping).forEach(assetId => {
+            const rowId = rowMapping[assetId];
+            if (!removedRowIds.has(rowId) && (rendered.rows || []).some(row => String(row.id) === rowId)) {
+                validMapping[assetId] = rowId;
+            }
+        });
+        let removedOrphanRows = 0;
+        const orphanAssetIds = Object.keys(validMapping).filter(assetId => !assetIds.has(assetId));
+        if (orphanAssetIds.length) {
+            removedOrphanRows = await removeRows(
+                avId, orphanAssetIds.map(assetId => validMapping[assetId]), null);
+            orphanAssetIds.forEach(assetId => {
+                removedRowIds.add(validMapping[assetId]);
+                delete validMapping[assetId];
+            });
+        }
+
+        const survivingRows = (rendered.rows || []).filter(row => !removedRowIds.has(String(row.id)));
+        const knownRowIds = new Set(survivingRows.map(row => String(row.id)));
+        let addedRows = 0;
+        const unmappedAssets = assets.filter(asset => !validMapping[String(asset.id)]);
+        if (unmappedAssets.length) {
+            addedRows = await addDetachedRows(
+                avId, unmappedAssets.map(asset => sanitizeCellText(asset && asset.name)), null);
+            rendered = await renderAllRows(avId, null);
+            const freshRows = (rendered.rows || []).filter(row => !knownRowIds.has(String(row.id)));
+            let cursor = 0;
+            for (let i = 0; i < unmappedAssets.length && cursor < freshRows.length; i++) {
+                validMapping[String(unmappedAssets[i].id)] = String(freshRows[cursor++].id);
+            }
+        }
+
+        if (JSON.stringify(rowMapping) !== JSON.stringify(validMapping)) {
+            await saveSettings({ indexRowIds: validMapping });
+            settings.indexRowIds = validMapping;
+        }
+
+        const rowById = new Map(survivingRows.concat(
+            addedRows ? (rendered.rows || []) : []
+        ).map(row => [String(row.id), row]));
         const updates = [];
         let compared = 0;
-        liveAnchorByAssetId.forEach((anchorId, assetId) => {
-            const rowId = boundMap.get(anchorId);
-            const row = rowByRowId.get(rowId);
-            if (!row) return;
-            const asset = assets.find(item => String(item.id) === assetId);
-            if (!asset) return;
+        assets.forEach(asset => {
+            const rowId = validMapping[String(asset.id)];
+            const row = rowById.get(rowId);
+            if (!row || boundRowBlockId(row)) return;
             const desired = buildDesiredCells(asset, {
                 today: today, domain: domain, t: t, keyIds: ensured.keyIds,
+                primaryKeyId: ensured.primaryKeyId,
             });
             const currentCells = rowCellMap(row);
             desired.forEach(cell => {
@@ -9724,13 +9781,15 @@ async function removeOrphanRows(rendered, liveAnchorIds, docId, options) {
         });
         const written = await writeCellUpdates(avId, updates, null);
         state.lastCellSyncDate = today;
+        state.rowCount = rendered.rowCount || 0;
 
         return {
             ok: true, state: 'ready', docId: docId, avId: avId,
             stats: {
-                assets: liveAnchorByAssetId.size,
-                addedRows: missingAnchorIds.length,
-                removedOrphanRows: removedOrphans,
+                assets: assets.length,
+                addedRows: addedRows,
+                migratedBoundRows: migratedBoundRows,
+                removedOrphanRows: removedOrphanRows,
                 comparedCells: compared,
                 writtenCells: written,
                 forced: force,
@@ -9767,8 +9826,8 @@ async function rebuildNow() {
         try {
             if (state.disposed || state.syncing || state.timer) return;
             const settings = getSettings() || {};
-            if (settings.indexEnabled !== true || settings.indexDatabaseEnabled !== true
-                || settings.indexAutoSync === false || !normalizeSiYuanId(settings.indexDocId)) return;
+            if (settings.indexEnabled !== true || settings.indexAutoSync === false
+                || !normalizeSiYuanId(settings.indexDocId)) return;
             state.timer = setTimeout(function () {
                 state.timer = null;
                 if (state.disposed) return;
@@ -9784,7 +9843,6 @@ async function rebuildNow() {
 function getStatus() {
         const settings = getSettings() || {};
         return {
-            display: settings.indexDatabaseEnabled === true,
             configured: !!normalizeSiYuanId(settings.indexAvId),
             avId: normalizeSiYuanId(settings.indexAvId),
             carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
@@ -9799,6 +9857,7 @@ function getState() {
             lastSyncAt: state.lastSyncAt,
             lastError: state.lastError,
             rowCount: state.rowCount,
+            primaryKeyId: state.primaryKeyId,
         };
     }
 
@@ -9814,14 +9873,13 @@ function getState() {
 async function inspect() {
         const settings = getSettings() || {};
         const base = {
-            display: settings.indexDatabaseEnabled === true,
             enabled: settings.indexEnabled === true,
             docId: normalizeSiYuanId(settings.indexDocId),
             avId: normalizeSiYuanId(settings.indexAvId),
             carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
             ready: false, rowCount: 0, lastSyncAt: state.lastSyncAt, lastError: state.lastError,
         };
-        if (!base.display || !base.enabled || !base.docId) return base;
+        if (!base.enabled || !base.docId) return base;
         try {
             const live = base.carrierBlockId && base.avId
                 && await verifyCarrierBlock(base.carrierBlockId, base.avId, null);
@@ -9862,6 +9920,8 @@ async function inspect() {
     extractAvIdFromKramdown: extractAvIdFromKramdown,
     generateSiYuanStyleId: generateSiYuanStyleId,
     normalizeSiYuanId: normalizeSiYuanId,
+    persistedRowIds: persistedRowIds,
+    boundRowBlockId: boundRowBlockId,
     quoteSqlString: quoteSqlString,
     ymdToLocalMidnightMs: ymdToLocalMidnightMs,};
 
@@ -10515,9 +10575,9 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
             t: (key, fallback) => this._t(key, fallback),
             log: function () { console.warn.apply(console, ['[AssetManagement][noteLink]'].concat([].slice.call(arguments))); },
         });
-        // v3.0.0 索引数据库化：数据库投影引擎。仅在 indexDatabaseEnabled === true 时写库；
-        // 与 noteLink 引擎共用索引文档与锚点行（数据库行绑定锚块，行→资产映射每轮重建）。
-        // getAssetAnchorBlockId 借道 noteLink 的属性 SQL 定位 wishlist 锚块。
+        // v3.0.0 索引数据库化：数据库投影引擎。迭代4 起数据库常驻（无展示开关），
+        // 独立行架构——行 ↔ 资产映射持久化在 settings.indexRowIds，主键只存
+        // 资产名短文本，与 noteLink 维护的长格式文本行彻底解耦。
         this.databaseIndex = createDatabaseIndexEngine({
             getSettings: () => this.settings || {},
             saveSettings: (patch) => this.saveSettings(patch),
@@ -10529,12 +10589,6 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
                 tags: this._tags || [],
                 dimensions: { brands: this._brands || [], channels: this._channels || [] },
             }),
-            getAssetAnchorBlockId: (asset) => {
-                if (this.noteLink && typeof this.noteLink.getAssetIndexBlockId === 'function') {
-                    return this.noteLink.getAssetIndexBlockId(asset);
-                }
-                return Promise.resolve(null);
-            },
             fetcher: (path, options) => fetch(path, options),
             t: (key, fallback) => this._t(key, fallback),
             log: function () { console.warn.apply(console, ['[AssetManagement][databaseIndex]'].concat([].slice.call(arguments))); },
@@ -10543,6 +10597,9 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
         // 阶段同步拦截已确认的资产索引块；cache miss 完整回退原生行为。
         this._assetBlockRefCaptureClickHandler = (event) => { this._handleAssetBlockRefCaptureClick(event); };
         document.addEventListener('click', this._assetBlockRefCaptureClickHandler, true);
+        // v3.0.0 迭代4：数据库主键点击 → 产品卡（独立行无内核跳转，UI 层委托补齐）。
+        this._assetDbCellClickHandler = (event) => { this._handleAssetDbPrimaryKeyClick(event); };
+        document.addEventListener('click', this._assetDbCellClickHandler, false);
         // v2.5.0 阶段3B：斜杠菜单「插入资产引用」——callback 打开资产选择器，
         // 选中后把资产索引块的块引用 markdown 作为独立块插到当前块之后。
         // 移动端键盘工具栏同样消费 protyleSlash（Plugin 公开数组）。
@@ -11576,6 +11633,10 @@ openWishlistAbandonSheet(id) {
         if (this._assetBlockRefCaptureClickHandler) {
             document.removeEventListener('click', this._assetBlockRefCaptureClickHandler, true);
             this._assetBlockRefCaptureClickHandler = null;
+        }
+        if (this._assetDbCellClickHandler) {
+            document.removeEventListener('click', this._assetDbCellClickHandler, false);
+            this._assetDbCellClickHandler = null;
         }
         // v1.7-P2：卸载兜底断开矩阵列数 ResizeObserver，防泄漏。
         this._teardownMatrixResizeObserver();
@@ -14718,7 +14779,7 @@ const snapshot = this._formalDomainStateSnapshot || {
         } catch (error) {
             console.warn('[AssetManagement][noteLink] scheduleSync failed:', error && error.message);
         }
-        // v3.0.0：数据库投影引擎同点调度（引擎内部按 indexDatabaseEnabled 守卫）。
+        // v3.0.0：数据库投影引擎同点调度（迭代4 起数据库常驻，索引启用即同步）。
         try {
             if (this._unloaded || !this.databaseIndex) return;
             this.databaseIndex.scheduleSync();
@@ -19219,6 +19280,64 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         }
     }
 
+    /**
+     * v3.0.0 迭代4：数据库主键格点击 → 产品卡。独立行主键无内核跳转（主键格
+     * 不写 block.id，避免内核强同步冲掉短名），在文档渲染层事件委托补齐入口：
+     * 命中本引擎 av + 映射行的主键格即打开产品卡。用户自加的悬浮行（不在
+     * indexRowIds 映射）不拦。主键格编辑由插件承担——投影会在下轮同步覆写
+     * 手改的名称，故单击即开（语义 =「名称即入口」）；文本选中时不触发。
+     */
+    _handleAssetDbPrimaryKeyClick(event) {
+        try {
+            if (!event || event.button !== 0 || event.ctrlKey || event.metaKey
+                || event.altKey || event.shiftKey) return;
+            let selection = null;
+            if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+                selection = window.getSelection();
+            } else if (typeof document !== 'undefined' && typeof document.getSelection === 'function') {
+                selection = document.getSelection();
+            }
+            if (selection && String(selection.toString()) !== '') return;
+            const target = event.target;
+            if (!target || typeof target.closest !== 'function') return;
+            const cell = target.closest('.av__cell');
+            if (!cell) return;
+            const rowEl = cell.closest('.av__row');
+            if (!rowEl) return;
+            const avEl = rowEl.closest('.av[data-av-id]');
+            if (!avEl) return;
+            const settings = this.settings || {};
+            if (String(avEl.dataset && avEl.dataset.avId || '') !== String(settings.indexAvId || '')) return;
+            const rowId = String((rowEl.dataset && rowEl.dataset.nodeId) || '');
+            if (!/^[0-9]{14}-[a-z0-9]{7}$/.test(rowId)) return;
+            // 主键列判定：优先比对引擎记录的主键列 ID（列序被调整时仍准确），
+            // 引擎尚未同步（未知主键 ID）时回退「行内第一格」。
+            const engineState = this.databaseIndex && typeof this.databaseIndex.getState === 'function'
+                ? this.databaseIndex.getState() : null;
+            const primaryKeyId = engineState && engineState.primaryKeyId ? String(engineState.primaryKeyId) : '';
+            if (primaryKeyId) {
+                if (String(cell.dataset && cell.dataset.colId || '') !== primaryKeyId) return;
+            } else {
+                const firstCell = rowEl.querySelector('.av__cell');
+                if (!firstCell || firstCell !== cell) return;
+            }
+            // 行 → 资产反查（indexRowIds 映射）。
+            const rowIds = settings.indexRowIds && typeof settings.indexRowIds === 'object'
+                ? settings.indexRowIds : {};
+            let assetId = null;
+            const keys = Object.keys(rowIds);
+            for (let i = 0; i < keys.length; i++) {
+                if (String(rowIds[keys[i]]) === rowId) { assetId = keys[i]; break; }
+            }
+            if (!assetId) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this._openAssetDetailById(assetId);
+        } catch (error) {
+            console.warn('[AssetManagement] asset db cell click failed:', error && error.message);
+        }
+    }
+
     /** 已购买资产的种草来源摘要，读取 purchased 事件快照与 heartbeat 事件，不写入数据。 */
     _renderWishlistJourneySectionHtml(asset) {
         if (!asset) return '';
@@ -21041,10 +21160,10 @@ closeProductCard() {
             const autoSync = settings.indexAutoSync !== false;
             // v3.0.0 迭代3：文本行永远保持经典格式（双链锚点层），数据库为纯展示
             // 投影（默认开），不再有形态切换——两个引擎常开并存。
-            const dbDisplay = settings.indexDatabaseEnabled !== false;
-            const dbHint = this._t('indexDatabaseHint', '索引文档顶部维护思源数据库「资产管理索引」（表格 + 画廊），只写固定稳定列（状态 / 类型 / 日期 / 币种 / 标签 / 品牌 / 途径），支持排序、筛选与分组；下方文本行保持完整信息并承担笔记双链。');
-            const dbToggle = `<div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('indexDatabaseLabel', '数据库展示'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexDbDisplay" data-note-index-db-display ${dbDisplay ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`;
-            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div>${dbToggle}<p class="am-note-index-repair-hint">${escapeHtml(dbHint)}</p><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
+            // v3.0.0 迭代4：数据库常驻（无展示开关）。卡片只保留文档信息 +
+            // 自动同步 + 三个动作；数据库描述并入修复提示上方常驻说明。
+            const dbHint = this._t('indexDatabaseHint', '索引文档顶部常驻思源数据库「资产管理索引」：主键列为资产名（点击名称直接打开产品卡），结构化列为状态 / 类型 / 日期 / 币种 / 标签 / 品牌 / 途径，排序、筛选、分组全部可用；下方文本行保持完整信息并承担笔记双链。');
+            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div><p class="am-note-index-repair-hint">${escapeHtml(dbHint)}</p><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
         }
 
         if (state === 'closed') {
@@ -21182,29 +21301,6 @@ closeProductCard() {
                     this.showToast('⚠️ ' + this._noteIndexInlineError);
                 } else {
                     this._noteIndexInlineError = '';
-                }
-                noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
-            }
-            // v3.0.0 迭代3：数据库展示开关（纯展示投影，默认开）。
-            if (target && target.matches && target.matches('[data-note-index-db-display]')) {
-                if (this._noteIndexBusyAction) return;
-                const token = this._beginNoteIndexSettingsAsync(binding, 'dbDisplay');
-                if (!token) return;
-                this._noteIndexBusyAction = 'dbDisplay';
-                noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
-                const saved = await this.saveSettings({ indexDatabaseEnabled: target.checked === true });
-                if (!this._isCurrentNoteIndexSettingsToken(token)) return;
-                this._noteIndexBusyAction = '';
-                if (!saved) {
-                    this._noteIndexInlineError = this._t('settingsSaveFail', '设置保存失败');
-                    this.showToast('⚠️ ' + this._noteIndexInlineError);
-                } else {
-                    this._noteIndexInlineError = '';
-                    // 开启后立即补一轮同步（引擎建库 / 补行由单一写入路径完成）。
-                    if (target.checked === true && this.databaseIndex) {
-                        try { await this.databaseIndex.syncNow({ manual: true }); }
-                        catch (error) { console.warn('[AssetManagement][databaseIndex] display enable sync failed:', error && error.message); }
-                    }
                 }
                 noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
             }

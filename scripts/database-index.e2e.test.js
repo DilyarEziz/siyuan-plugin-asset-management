@@ -1,6 +1,9 @@
 /* engine-integration-test: database-index 引擎端到端（真实内核 6806）
- * 覆盖：建库（命名 / 日期格式 / 布局）→ 绑行 → 写格 → 幂等 →
- *       废列迁移（v3.0.0 迭代2：日均/剩余列自动移除）→ 锚块级联 → 自清理
+ * 覆盖（v3.0.0 迭代4 独立行语义）：
+ *   建库（命名 / 日期格式 / 布局）→ 独立行（主键 = 资产名短文本，无块绑定）→
+ *   写格 → 幂等 → 动态更新（资产改名 / 品牌变更逐格跟随）→ 废列迁移 →
+ *   历史绑定行迁移（移除绑行且锚块不受损——安全性关键断言）→
+ *   行随资产走（删锚块行不消失；删资产行移除）→ 自清理
  */
 'use strict';
 const fs = require('fs');
@@ -25,12 +28,12 @@ const t = (key, fallback) => (i18n[key] != null ? i18n[key] : fallback);
 
 const settings = {
     indexEnabled: true,
-    indexDatabaseEnabled: true,
     indexAutoSync: true,
     indexDocId: '',
     indexAvId: '',
     indexCarrierBlockId: '',
     indexDbKeys: null,
+    indexRowIds: null,
 };
 
 const A1 = 'a1ee6f50-1111-4abc-9d11-aabbccdd0001';
@@ -60,8 +63,7 @@ const rawAssets = [
 ];
 
 const assets = rawAssets.map(raw => normalizeFormalV2Asset(raw, { today: todayISO() }));
-// 锚点 ID 独立存放：canonical 资产对象不允许挂非白名单键（_anchorId 会让
-// assertCanonicalFormalAsset 拒判 → 投影静默跳过，v3.0.0 E2E 实测教训）。
+// 锚点块仅为「历史绑定行迁移」安全断言准备（引擎不再读锚点——独立行与文本行解耦）。
 const anchorByAssetId = new Map();
 
 const domain = {
@@ -81,13 +83,24 @@ const engine = createDatabaseIndexEngine({
     saveSettings: async (patch) => { Object.assign(settings, patch); savedPatches.push(patch); return true; },
     getAssets: () => assets,
     getDomain: () => domain,
-    getAssetAnchorBlockId: async (asset) => anchorByAssetId.get(asset.id) || null,
     fetcher: fetcher,
     t: t,
     log: (...a) => console.warn('[engine]', ...a),
 });
 
 const assert = (label, cond) => { if (!cond) throw new Error('ASSERT FAILED: ' + label); console.log('assert ok:', label); };
+
+/** 独立行判定：主键格 block.id 为空，或仅回填行自身 ID（内核行为兜底）；绑行则指向源块。 */
+function rowBoundBlockId(row) {
+    const blockCell = row.cells.find(c => c.value && c.value.type === 'block');
+    const id = blockCell && blockCell.value.block ? String(blockCell.value.block.id || '') : '';
+    return id && id !== String(row.id) ? id : null;
+}
+
+async function renderRows() {
+    const render = await api('/api/av/renderAttributeView', { id: settings.indexAvId, pageSize: 200 });
+    return render.view;
+}
 
 async function main() {
     // 1) 建测试文档 + 头提示块（custom-am-header，验证布局移动）+ 3 个锚点块
@@ -105,21 +118,26 @@ async function main() {
         const data = await api('/api/block/appendBlock', {
             dataType: 'markdown', data: '**' + asset.name + '**', parentID: docId,
         });
-        const anchorId = data[0].doOperations[0].id;
-        anchorByAssetId.set(asset.id, anchorId);
-        if (asset.status !== 'wishlist') asset.indexBlockId = anchorId;
-        await api('/api/attr/setBlockAttrs', { id: anchorId, attrs: { 'custom-asset-id': asset.id } });
+        anchorByAssetId.set(asset.id, data[0].doOperations[0].id);
     }
-    console.log('anchors:', Array.from(anchorByAssetId.values()).join(', '));
     // 内核文档索引就绪等待（生产路径由防抖覆盖；E2E 显式等待）
     await new Promise(resolve => setTimeout(resolve, 1600));
 
-    // 2) 首轮同步（force：建库 + 绑行 + 写格 + 命名 + 日期格式 + 布局）
+    // 2) 首轮同步（force：建库 + 独立行 + 写格 + 命名 + 日期格式 + 布局）
     const r1 = await engine.syncNow({ manual: true, force: true });
     console.log('sync#1:', JSON.stringify(r1));
     if (!r1.ok) throw new Error('sync#1 failed');
+    assert('sync#1 created 3 detached rows', r1.stats.addedRows === 3 && r1.stats.migratedBoundRows === 0);
 
-    // 3) 结构断言：命名 / 迭代1-2 废列全部不存在 / 日期格式（含 isNotTime）/ 布局
+    // 3) 行映射持久化断言：3 条合法映射且行真实存在
+    const rowIdsMap = settings.indexRowIds || {};
+    const view1 = await renderRows();
+    const rowIdSet1 = new Set(view1.rows.map(row => String(row.id)));
+    assert('indexRowIds persisted with 3 entries', Object.keys(rowIdsMap).length === 3);
+    assert('indexRowIds all valid row ids', Object.values(rowIdsMap).every(id => rowIdSet1.has(id)));
+    assert('mapping keyed by assetId', !!(rowIdsMap[A1] && rowIdsMap[A2] && rowIdsMap[A3]));
+
+    // 4) 结构断言：命名 / 迭代1-3 废列全部不存在 / 日期格式 / 布局
     const av = await api('/api/av/getAttributeView', { id: settings.indexAvId });
     assert('database named', av.av.name === t('dbIndexName', '资产管理索引'));
     const colNames = av.av.keyValues.map(kv => kv.key.name);
@@ -135,11 +153,11 @@ async function main() {
     const carrierIndex = childIds.indexOf(String(settings.indexCarrierBlockId));
     assert('carrier right after header block', headerIndex >= 0 && carrierIndex === headerIndex + 1);
 
-    // 4) render 数据断言
-    const render = await api('/api/av/renderAttributeView', { id: settings.indexAvId, pageSize: 200 });
-    const view = render.view;
+    // 5) render 数据断言：独立行（无块绑定）+ 主键 = 资产名 + 列值正确
+    const view = await renderRows();
     console.log('columns:', view.columns.map(c => c.name + ':' + c.type).join(' | '));
     assert('rowCount 3', view.rowCount === 3);
+    assert('all rows detached (no block binding)', view.rows.every(row => !rowBoundBlockId(row)));
     const byNameRow = {};
     view.rows.forEach(row => {
         const blockCell = row.cells.find(c => c.value && c.value.type === 'block');
@@ -157,16 +175,45 @@ async function main() {
         });
         byNameRow[name] = cells;
     });
+    assert('primary key = short asset name (all 3)', !!(byNameRow['引擎测试实物A'] && byNameRow['引擎测试次卡B'] && byNameRow['引擎测试种草C']));
+    assert('brand cell written', (byNameRow['引擎测试实物A'] || {})['品牌'] === '罗技');
     assert('prepaid remaining NOT in db (column removed)', !('剩余' in (byNameRow['引擎测试次卡B'] || {})));
 
-    // 5) 幂等断言
+    // 6) 幂等断言
     const r2 = await engine.syncNow({ manual: true });
     console.log('sync#2:', JSON.stringify(r2));
     assert('sync#2 same avId (no duplicate database)', r2.avId === r1.avId);
     assert('sync#2 wrote 0 cells (idempotent)', r2.stats.writtenCells === 0);
     assert('sync#2 added 0 rows', r2.stats.addedRows === 0);
 
-    // 6) 废列迁移：手工补一个日均 number 列并登记进 indexDbKeys（模拟 v3.0.0 迭代1 遗留），
+    // 7) 动态更新：插件侧改名 + 品牌目录改名 → 下一轮同步主键格与品牌格跟随
+    assets[0].name = '引擎测试实物A·改名';
+    domain.dimensions.brands[0].label = '苹果';
+    const r2b = await engine.syncNow({ manual: true });
+    console.log('sync#2b (rename):', JSON.stringify(r2b));
+    assert('rename sync wrote >= 2 cells (primary + brand)', r2b.stats.writtenCells >= 2);
+    assert('rename sync kept row (no re-create)', r2b.stats.addedRows === 0 && r2b.stats.removedOrphanRows === 0);
+    const view2b = await renderRows();
+    const rows2b = view2b.rows.map(row => {
+        const blockCell = row.cells.find(c => c.value && c.value.type === 'block');
+        return {
+            name: blockCell && blockCell.value.block ? blockCell.value.block.content : '',
+            cells: {},
+            raw: row,
+        };
+    });
+    const renamedRow = rows2b.find(item => item.name === '引擎测试实物A·改名');
+    const oldNameGone = rows2b.every(item => item.name !== '引擎测试实物A');
+    assert('primary key followed rename', !!renamedRow && oldNameGone);
+    const brandCol = view2b.columns.find(c => c.name === '品牌');
+    const brandValue = renamedRow.raw.cells.map(c => c.value)
+        .find(v => v && String(v.keyID) === String(brandCol && brandCol.id)) || {};
+    const brandText = (brandValue.mSelect || []).map(o => o.content).join(',');
+    assert('brand cell followed directory rename (罗技 → 苹果)', brandText === '苹果');
+    const r2c = await engine.syncNow({ manual: true });
+    assert('sync after rename idempotent again', r2c.stats.writtenCells === 0 && r2c.stats.addedRows === 0);
+
+    // 8) 废列迁移：手工补一个日均 number 列并登记进 indexDbKeys（模拟 v3.0.0 迭代1 遗留），
     //    下一轮同步引擎应按记录的 keyID 自动移除该列并清理记录。
     await api('/api/av/addAttributeViewKey', {
         avID: settings.indexAvId, keyID: '20261121000000-daily01', keyName: '日均', keyType: 'number', keyIcon: '', previousKeyID: '',
@@ -176,23 +223,53 @@ async function main() {
     if (!staleKey || !staleKey.id) throw new Error('stale column setup failed');
     settings.indexDbKeys.dailyCost = staleKey.id;
     const r3 = await engine.syncNow({ manual: true, force: true });
-    console.log('sync#3 (migration):', JSON.stringify(r3));
+    console.log('sync#3 (stale column migration):', JSON.stringify(r3));
     const avAfterMigrate = await api('/api/av/getAttributeView', { id: settings.indexAvId });
     assert('stale 日均 column removed by migration', avAfterMigrate.av.keyValues.every(kv => kv.key.name !== '日均'));
     assert('indexDbKeys cleaned', !settings.indexDbKeys.dailyCost);
 
-    // 7) 锚块删除 → 内核级联删行；SQL 收敛后稳定为 2 行
-    await api('/api/block/deleteBlock', { id: anchorByAssetId.get(assets[2].id) });
+    // 9) 历史绑定行迁移（v3.0.0 迭代1-3 遗留形态）：手工给 A1 锚块绑一行，
+    //    引擎应按行 ID 移除该绑行且【锚块文本行毫发无损】——迁移安全性关键断言。
+    await api('/api/av/addAttributeViewBlocks', {
+        avID: settings.indexAvId,
+        srcs: [{ id: anchorByAssetId.get(A1), isDetached: false }],
+    });
+    await new Promise(resolve => setTimeout(resolve, 600));
+    const view3 = await renderRows();
+    const boundRow = view3.rows.map(row => ({ id: String(row.id), bound: rowBoundBlockId(row) }))
+        .find(item => item.bound);
+    assert('legacy bound row setup (bound to A1 anchor)', !!boundRow && boundRow.bound === anchorByAssetId.get(A1));
+    assert('bound row made rowCount 4', view3.rowCount === 4);
+    const mappingBeforeMigrate = JSON.stringify(settings.indexRowIds);
     const r4 = await engine.syncNow({ manual: true, force: true });
+    console.log('sync#4 (bound-row migration):', JSON.stringify(r4));
+    assert('legacy bound row migrated (removed)', r4.stats.migratedBoundRows === 1);
+    assert('migration created no extra rows', r4.stats.addedRows === 0);
+    const view4 = await renderRows();
+    assert('settled back to 3 rows, all detached', view4.rowCount === 3 && view4.rows.every(row => !rowBoundBlockId(row)));
+    const anchorKramdown = await api('/api/block/getBlockKramdown', { id: anchorByAssetId.get(A1) });
+    assert('A1 anchor block UNTOUCHED after migration', String(anchorKramdown.kramdown || '').indexOf('引擎测试实物A') >= 0);
+    assert('A1 mapping unchanged (same detached row kept)', JSON.stringify(settings.indexRowIds) === mappingBeforeMigrate);
+
+    // 10) 行随资产走：删锚块行不受影响（独立行不再内核级联）；删资产行才移除。
+    await api('/api/block/deleteBlock', { id: anchorByAssetId.get(A3) });
     await new Promise(resolve => setTimeout(resolve, 1600));
     const r5 = await engine.syncNow({ manual: true, force: true });
-    console.log('sync#5 (settled):', JSON.stringify(r5));
+    console.log('sync#5 (anchor deleted):', JSON.stringify(r5));
+    assert('row survives anchor deletion (row follows asset)', r5.stats.removedOrphanRows === 0);
+    const view5 = await renderRows();
+    assert('rowCount still 3 after anchor deletion', view5.rowCount === 3);
+    assets.splice(2, 1); // 删除 A3 资产
+    const r6 = await engine.syncNow({ manual: true, force: true });
+    console.log('sync#6 (asset deleted):', JSON.stringify(r6));
+    assert('asset deletion removed its row', r6.stats.removedOrphanRows === 1);
+    assert('settled to 2 rows', r6.stats.assets === 2);
     const finalInspect = await engine.inspect();
-    assert('settled to 2 assets (kernel cascade removed row)', r5.stats.assets === 2);
     assert('inspect ready with 2 rows', finalInspect.ready === true && finalInspect.rowCount === 2);
-    assert('settings stable across syncs', settings.indexDatabaseEnabled === true && !!settings.indexAvId);
+    assert('mapping pruned to 2 entries', Object.keys(settings.indexRowIds || {}).length === 2);
+    assert('settings stable across syncs', !!settings.indexAvId && !('indexDatabaseEnabled' in settings));
 
-    // 8) 自清理：删测试文档 + 按 avId 精确清理本测试创建的未挂载数据库
+    // 11) 自清理：删测试文档 + 按 avId 精确清理本测试创建的未挂载数据库
     await api('/api/filetree/removeDocByID', { id: docId });
     const testAvIds = savedPatches.map(p => p.indexAvId).filter(Boolean);
     let cleaned = 0;

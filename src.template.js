@@ -8,16 +8,18 @@
  *
  * v3.0.0（索引数据库化 —— 索引文档升级为思源数据库投影）：
  *   - 新增 api/database-index.js：createDatabaseIndexEngine 在索引文档内维护思源
- *       数据库（属性视图）作为纯展示投影——表格 + 画廊双视图，每个资产一行（绑定行），
+ *       数据库（属性视图）作为纯展示投影——表格 + 画廊双视图，每个资产一行（独立行），
  *       固定稳定列（状态 / 类型 / 购入 / 到期 / 退役 / 币种 / 标签 / 品牌 / 途径）
  *       由引擎单向写入；日均 / 剩余 / 期望价 / 封面 / 详情不入库（迭代2/3 精简）
- *   - 绑定行架构：数据库行绑定 note-link 引擎维护的锚点段落块
- *       （/api/av/addAttributeViewBlocks srcs [{id, isDetached: false}]），
- *       行 ID ≠ 锚块 ID，映射经 getAttributeViewItemIDsByBoundIDs 每轮重建零持久化；
- *       锚块被删 → 行自动消失（内核行为），双链 / 块引用 / 点击拦截全链路零破坏
- *   - 数据库展示开关：settings.indexDatabaseEnabled（默认开）——文本行永远
- *       保持 v2.7 经典长格式（双链锚点层），数据库为纯展示投影常开叠加，
- *       不再有形态切换；设置页「笔记索引」卡片提供开关
+ *   - 独立行架构（迭代4 定稿）：行 srcs [{isDetached: true, content: 资产名}]，
+ *       主键只存资产名短文本（迭代3 实测：绑定行内核强制「主键格 = 块内容」，
+ *       长文本行 + 短主键不可兼得，故弃用绑行）；行 ↔ 资产映射持久化在
+ *       settings.indexRowIds，改名不换行、格值随 diff 跟随（动态更新）；
+ *       历史绑定行首轮同步自动迁移，用户自加悬浮行永不触碰
+ *   - 数据库常驻（迭代4）：无任何展示开关，索引启用即维护；文本行永远保持
+ *       v2.7 经典长格式（双链锚点层），两层常开并存
+ *   - 主键点击 → 产品卡（迭代4）：文档渲染层事件委托命中本引擎 av + 映射行
+ *       主键格即打开产品卡（独立行无内核跳转，插件 UI 层补齐入口）
  *   - 列 keyID 持久化（settings.indexDbKeys）：建列显式生成合法 ID + 读回回写，
  *       同步按 keyID 解析（列名匹配兜底）；主键列名保留内核默认「主键」，
  *       用户可自行改名，引擎永不覆写列名；用户自加的列 / 视图 / 筛选不触碰
@@ -1180,9 +1182,9 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
             t: (key, fallback) => this._t(key, fallback),
             log: function () { console.warn.apply(console, ['[AssetManagement][noteLink]'].concat([].slice.call(arguments))); },
         });
-        // v3.0.0 索引数据库化：数据库投影引擎。仅在 indexDatabaseEnabled === true 时写库；
-        // 与 noteLink 引擎共用索引文档与锚点行（数据库行绑定锚块，行→资产映射每轮重建）。
-        // getAssetAnchorBlockId 借道 noteLink 的属性 SQL 定位 wishlist 锚块。
+        // v3.0.0 索引数据库化：数据库投影引擎。迭代4 起数据库常驻（无展示开关），
+        // 独立行架构——行 ↔ 资产映射持久化在 settings.indexRowIds，主键只存
+        // 资产名短文本，与 noteLink 维护的长格式文本行彻底解耦。
         this.databaseIndex = createDatabaseIndexEngine({
             getSettings: () => this.settings || {},
             saveSettings: (patch) => this.saveSettings(patch),
@@ -1194,12 +1196,6 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
                 tags: this._tags || [],
                 dimensions: { brands: this._brands || [], channels: this._channels || [] },
             }),
-            getAssetAnchorBlockId: (asset) => {
-                if (this.noteLink && typeof this.noteLink.getAssetIndexBlockId === 'function') {
-                    return this.noteLink.getAssetIndexBlockId(asset);
-                }
-                return Promise.resolve(null);
-            },
             fetcher: (path, options) => fetch(path, options),
             t: (key, fallback) => this._t(key, fallback),
             log: function () { console.warn.apply(console, ['[AssetManagement][databaseIndex]'].concat([].slice.call(arguments))); },
@@ -1208,6 +1204,9 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
         // 阶段同步拦截已确认的资产索引块；cache miss 完整回退原生行为。
         this._assetBlockRefCaptureClickHandler = (event) => { this._handleAssetBlockRefCaptureClick(event); };
         document.addEventListener('click', this._assetBlockRefCaptureClickHandler, true);
+        // v3.0.0 迭代4：数据库主键点击 → 产品卡（独立行无内核跳转，UI 层委托补齐）。
+        this._assetDbCellClickHandler = (event) => { this._handleAssetDbPrimaryKeyClick(event); };
+        document.addEventListener('click', this._assetDbCellClickHandler, false);
         // v2.5.0 阶段3B：斜杠菜单「插入资产引用」——callback 打开资产选择器，
         // 选中后把资产索引块的块引用 markdown 作为独立块插到当前块之后。
         // 移动端键盘工具栏同样消费 protyleSlash（Plugin 公开数组）。
@@ -2252,6 +2251,10 @@ openWishlistAbandonSheet(id) {
         if (this._assetBlockRefCaptureClickHandler) {
             document.removeEventListener('click', this._assetBlockRefCaptureClickHandler, true);
             this._assetBlockRefCaptureClickHandler = null;
+        }
+        if (this._assetDbCellClickHandler) {
+            document.removeEventListener('click', this._assetDbCellClickHandler, false);
+            this._assetDbCellClickHandler = null;
         }
         // v1.7-P2：卸载兜底断开矩阵列数 ResizeObserver，防泄漏。
         this._teardownMatrixResizeObserver();
@@ -5457,7 +5460,7 @@ const snapshot = this._formalDomainStateSnapshot || {
         } catch (error) {
             console.warn('[AssetManagement][noteLink] scheduleSync failed:', error && error.message);
         }
-        // v3.0.0：数据库投影引擎同点调度（引擎内部按 indexDatabaseEnabled 守卫）。
+        // v3.0.0：数据库投影引擎同点调度（迭代4 起数据库常驻，索引启用即同步）。
         try {
             if (this._unloaded || !this.databaseIndex) return;
             this.databaseIndex.scheduleSync();
@@ -10090,6 +10093,64 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         }
     }
 
+    /**
+     * v3.0.0 迭代4：数据库主键格点击 → 产品卡。独立行主键无内核跳转（主键格
+     * 不写 block.id，避免内核强同步冲掉短名），在文档渲染层事件委托补齐入口：
+     * 命中本引擎 av + 映射行的主键格即打开产品卡。用户自加的悬浮行（不在
+     * indexRowIds 映射）不拦。主键格编辑由插件承担——投影会在下轮同步覆写
+     * 手改的名称，故单击即开（语义 =「名称即入口」）；文本选中时不触发。
+     */
+    _handleAssetDbPrimaryKeyClick(event) {
+        try {
+            if (!event || event.button !== 0 || event.ctrlKey || event.metaKey
+                || event.altKey || event.shiftKey) return;
+            let selection = null;
+            if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+                selection = window.getSelection();
+            } else if (typeof document !== 'undefined' && typeof document.getSelection === 'function') {
+                selection = document.getSelection();
+            }
+            if (selection && String(selection.toString()) !== '') return;
+            const target = event.target;
+            if (!target || typeof target.closest !== 'function') return;
+            const cell = target.closest('.av__cell');
+            if (!cell) return;
+            const rowEl = cell.closest('.av__row');
+            if (!rowEl) return;
+            const avEl = rowEl.closest('.av[data-av-id]');
+            if (!avEl) return;
+            const settings = this.settings || {};
+            if (String(avEl.dataset && avEl.dataset.avId || '') !== String(settings.indexAvId || '')) return;
+            const rowId = String((rowEl.dataset && rowEl.dataset.nodeId) || '');
+            if (!/^[0-9]{14}-[a-z0-9]{7}$/.test(rowId)) return;
+            // 主键列判定：优先比对引擎记录的主键列 ID（列序被调整时仍准确），
+            // 引擎尚未同步（未知主键 ID）时回退「行内第一格」。
+            const engineState = this.databaseIndex && typeof this.databaseIndex.getState === 'function'
+                ? this.databaseIndex.getState() : null;
+            const primaryKeyId = engineState && engineState.primaryKeyId ? String(engineState.primaryKeyId) : '';
+            if (primaryKeyId) {
+                if (String(cell.dataset && cell.dataset.colId || '') !== primaryKeyId) return;
+            } else {
+                const firstCell = rowEl.querySelector('.av__cell');
+                if (!firstCell || firstCell !== cell) return;
+            }
+            // 行 → 资产反查（indexRowIds 映射）。
+            const rowIds = settings.indexRowIds && typeof settings.indexRowIds === 'object'
+                ? settings.indexRowIds : {};
+            let assetId = null;
+            const keys = Object.keys(rowIds);
+            for (let i = 0; i < keys.length; i++) {
+                if (String(rowIds[keys[i]]) === rowId) { assetId = keys[i]; break; }
+            }
+            if (!assetId) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this._openAssetDetailById(assetId);
+        } catch (error) {
+            console.warn('[AssetManagement] asset db cell click failed:', error && error.message);
+        }
+    }
+
     /** 已购买资产的种草来源摘要，读取 purchased 事件快照与 heartbeat 事件，不写入数据。 */
     _renderWishlistJourneySectionHtml(asset) {
         if (!asset) return '';
@@ -12031,10 +12092,10 @@ closeProductCard() {
             const autoSync = settings.indexAutoSync !== false;
             // v3.0.0 迭代3：文本行永远保持经典格式（双链锚点层），数据库为纯展示
             // 投影（默认开），不再有形态切换——两个引擎常开并存。
-            const dbDisplay = settings.indexDatabaseEnabled !== false;
-            const dbHint = this._t('indexDatabaseHint', '索引文档顶部维护思源数据库「资产管理索引」（表格 + 画廊），只写固定稳定列（状态 / 类型 / 日期 / 币种 / 标签 / 品牌 / 途径），支持排序、筛选与分组；下方文本行保持完整信息并承担笔记双链。');
-            const dbToggle = `<div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('indexDatabaseLabel', '数据库展示'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexDbDisplay" data-note-index-db-display ${dbDisplay ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`;
-            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div>${dbToggle}<p class="am-note-index-repair-hint">${escapeHtml(dbHint)}</p><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
+            // v3.0.0 迭代4：数据库常驻（无展示开关）。卡片只保留文档信息 +
+            // 自动同步 + 三个动作；数据库描述并入修复提示上方常驻说明。
+            const dbHint = this._t('indexDatabaseHint', '索引文档顶部常驻思源数据库「资产管理索引」：主键列为资产名（点击名称直接打开产品卡），结构化列为状态 / 类型 / 日期 / 币种 / 标签 / 品牌 / 途径，排序、筛选、分组全部可用；下方文本行保持完整信息并承担笔记双链。');
+            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div><p class="am-note-index-repair-hint">${escapeHtml(dbHint)}</p><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
         }
 
         if (state === 'closed') {
@@ -12172,29 +12233,6 @@ closeProductCard() {
                     this.showToast('⚠️ ' + this._noteIndexInlineError);
                 } else {
                     this._noteIndexInlineError = '';
-                }
-                noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
-            }
-            // v3.0.0 迭代3：数据库展示开关（纯展示投影，默认开）。
-            if (target && target.matches && target.matches('[data-note-index-db-display]')) {
-                if (this._noteIndexBusyAction) return;
-                const token = this._beginNoteIndexSettingsAsync(binding, 'dbDisplay');
-                if (!token) return;
-                this._noteIndexBusyAction = 'dbDisplay';
-                noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
-                const saved = await this.saveSettings({ indexDatabaseEnabled: target.checked === true });
-                if (!this._isCurrentNoteIndexSettingsToken(token)) return;
-                this._noteIndexBusyAction = '';
-                if (!saved) {
-                    this._noteIndexInlineError = this._t('settingsSaveFail', '设置保存失败');
-                    this.showToast('⚠️ ' + this._noteIndexInlineError);
-                } else {
-                    this._noteIndexInlineError = '';
-                    // 开启后立即补一轮同步（引擎建库 / 补行由单一写入路径完成）。
-                    if (target.checked === true && this.databaseIndex) {
-                        try { await this.databaseIndex.syncNow({ manual: true }); }
-                        catch (error) { console.warn('[AssetManagement][databaseIndex] display enable sync failed:', error && error.message); }
-                    }
                 }
                 noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
             }

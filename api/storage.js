@@ -182,9 +182,10 @@ const FORMAL_BACKUP_SETTING_KEYS = Object.freeze([
     // v2.5.0 笔记双链阶段1：资产索引文档配置（备份/导入与重置保留均走此白名单）。
     'indexEnabled', 'indexNotebookId', 'indexDocPath', 'indexDocId',
     'indexAutoSync', 'indexIncludeCover',
-    // v3.0.0 索引数据库化：数据库展示开关 + 数据库投影定位（备份/导入与重置保留均走此白名单）。
-    // 旧迭代键 indexFormat 已废弃（文本行 + 数据库常开并存，不再切形态）。
-    'indexDatabaseEnabled', 'indexAvId', 'indexCarrierBlockId', 'indexDbKeys',
+    // v3.0.0 索引数据库化：数据库投影定位（备份/导入与重置保留均走此白名单）。
+    // 迭代4 起数据库常驻无开关（indexDatabaseEnabled 已废弃剥除）；indexRowIds
+    // 为独立行 ↔ 资产持久化映射。旧迭代键 indexFormat 同为历史，normalize 剥除。
+    'indexAvId', 'indexCarrierBlockId', 'indexDbKeys', 'indexRowIds',
     // v2.6.4 阶段1：汇率自动刷新开关（备份/导入与重置保留均走此白名单）。
     'exchangeRateAutoRefresh',
     // v2.6.4 筛选记忆：首页上次手动筛选快照（备份/导入与重置保留均走此白名单）。
@@ -1038,11 +1039,11 @@ function validateFormalBackupSettings(value, allowStorageMetadata) {
         indexDocId: normalized.indexDocId,
         indexAutoSync: normalized.indexAutoSync,
         indexIncludeCover: normalized.indexIncludeCover,
-        // v3.0.0 索引数据库化：数据库展示开关与投影定位随备份/导入往返。
-        indexDatabaseEnabled: normalized.indexDatabaseEnabled,
+        // v3.0.0 索引数据库化：数据库常驻（无开关），投影定位与独立行映射随备份/导入往返。
         indexAvId: normalized.indexAvId,
         indexCarrierBlockId: normalized.indexCarrierBlockId,
         indexDbKeys: cloneStorageSnapshot(normalized.indexDbKeys),
+        indexRowIds: cloneStorageSnapshot(normalized.indexRowIds),
         // v2.6.4 阶段1：汇率自动刷新开关随备份/导入往返（值已由 normalizeSettings 归一）。
         exchangeRateAutoRefresh: normalized.exchangeRateAutoRefresh,
         // v2.6.4 筛选记忆：首页上次手动筛选随备份/导入往返（值已由 normalizeRememberedFilters 归一）。
@@ -1232,14 +1233,15 @@ const DEFAULT_SETTINGS = Object.freeze(Object.assign({
     indexDocId: '',
     indexAutoSync: true,
     indexIncludeCover: false,
-    // v3.0.0 索引数据库化：数据库展示开关（文本行 + 数据库常开并存，
-    // 数据库定位为纯展示投影；默认开）。
-    indexDatabaseEnabled: true,
+    // v3.0.0 索引数据库化：数据库常驻（迭代4 起无展示开关），定位为纯展示投影。
     // 数据库载体块与属性视图 ID（引擎建库后回写；空串 = 未创建）。
     indexAvId: '',
     indexCarrierBlockId: '',
     // 列 key → 内核 keyID 映射（由 INDEX_DB_COLUMN_KEYS 白名单归一）。
     indexDbKeys: null,
+    // 独立行 ↔ 资产持久化映射（assetId → rowId，由 normalizeIndexRowIds 归一；
+    // null = 尚未建行）。改名 / 改属性不影响映射，格值由引擎逐格 diff 跟随。
+    indexRowIds: null,
     // v2.6.4 阶段1：汇率自动刷新开关（手动修正优先，自动刷新不得覆盖 manual 来源）。
     exchangeRateAutoRefresh: true,
     // v2.6.4 筛选记忆：首页上次手动筛选快照（null = 无记忆，启动时回落 defaultSort/defaultStatus）。
@@ -2147,6 +2149,27 @@ function normalizeIndexDbKeys(raw) {
     return any ? normalized : null;
 }
 
+// v3.0.0 迭代4：独立行 ↔ 资产映射归一（assetId → rowId）。assetId 是插件侧
+// 资产 id（uuid 形态），rowId 必须为合法内核 ID；条目数设上限防御异常膨胀
+// （正常资产量级远低于此）。非法/空映射归 null。
+function normalizeIndexRowIds(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const validDocumentId = value => /^[0-9]{14}-[a-z0-9]{7}$/.test(String(value || '').trim())
+        ? String(value).trim() : null;
+    const normalized = {};
+    let any = false;
+    Object.keys(raw).forEach(assetId => {
+        const key = String(assetId || '').trim();
+        if (!key || key.length > 128 || !/^[0-9a-z-]+$/.test(key)) return;
+        const rowId = validDocumentId(raw[assetId]);
+        if (!rowId) return;
+        normalized[key] = rowId;
+        any = true;
+        if (Object.keys(normalized).length >= 5000) return;
+    });
+    return any ? normalized : null;
+}
+
 function normalizeSettings(raw) {
     if (!raw || typeof raw !== 'object') return Object.assign({}, DEFAULT_SETTINGS);
     const migrated = raw;
@@ -2200,12 +2223,12 @@ function normalizeSettings(raw) {
         indexDocId: validDocumentId(migrated.indexDocId) || '',
         indexAutoSync: migrated.indexAutoSync !== false,
         indexIncludeCover: migrated.indexIncludeCover === true,
-        // v3.0.0 索引数据库化：数据库展示开关（!== false 语义，缺键默认开；
-        // 旧迭代键 indexFormat 已废弃，normalize 直接剥除）。
-        indexDatabaseEnabled: migrated.indexDatabaseEnabled !== false,
+        // v3.0.0 索引数据库化：数据库常驻（迭代4 起无展示开关，indexFormat /
+        // indexDatabaseEnabled 均为历史键，normalize 直接剥除）。
         indexAvId: validDocumentId(migrated.indexAvId) || '',
         indexCarrierBlockId: validDocumentId(migrated.indexCarrierBlockId) || '',
         indexDbKeys: normalizeIndexDbKeys(migrated.indexDbKeys),
+        indexRowIds: normalizeIndexRowIds(migrated.indexRowIds),
         // v2.6.4 阶段1：汇率自动刷新开关——存量 settings 缺键回落 true（!== false 语义，
         // 同 notificationsEnabled / indexAutoSync）。
         exchangeRateAutoRefresh: migrated.exchangeRateAutoRefresh !== false,
