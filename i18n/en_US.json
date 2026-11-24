@@ -1350,7 +1350,7 @@
   "noteIndexRebuilding": "Repairing index...",
   "noteIndexRebuildDone": "Repair complete",
   "noteIndexRebuildFailed": "Repair failed. Please try again.",
-  "indexDatabaseHint": "The SiYuan database \"Asset Management Index\" lives permanently at the top of the index document: the primary key shows the asset name — click the name or the \"Details\" link to open the product card — with structured columns for status / type / dates / currency / tags / brand / channel, fully sortable, filterable and groupable; the text lines below keep the full details and serve as the note backlink anchors.",
+  "indexDatabaseHint": "The SiYuan database \"Asset Management Index\" lives permanently at the top of the index document: the primary key shows the asset name, and the \"Details\" link (second column) opens the product card; structured columns for status / type / dates / currency / tags / brand / channel are fully sortable, filterable and groupable. The full text lines below are the note backlink anchors and must stay — database rows are not blocks, so they cannot be the target of block references or backlinks.",
   "dbIndexName": "Asset Management Index",
   "dbColStatus": "Status",
   "dbColKind": "Type",

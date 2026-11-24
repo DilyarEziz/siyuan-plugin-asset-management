@@ -1641,9 +1641,11 @@
 
 .am-markdown-export__result {
     display: block;
-    /* v0.18 阶段 7：撑满设置内容区，与 dialog 协调（不再堆在左边）。 */
+    /* v0.18 阶段 7：撑满设置内容区，与 dialog 协调（不再堆在左边）。
+       v3.0.0：默认高度收敛（120px），设置页一屏放下；resize: vertical
+       保留，真正导出长内容时可手动拉高。 */
     width: 100%;
-    min-height: 260px !important;
+    min-height: 120px !important;
     resize: vertical;
     box-sizing: border-box;
     padding: 12px;
@@ -1854,7 +1856,7 @@
     }
 
     .am-markdown-export__result {
-        min-height: 220px !important;
+        min-height: 96px !important;
         font-size: 12px;
     }
     .am-settings-danger-zone__action {
