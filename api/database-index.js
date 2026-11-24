@@ -58,6 +58,7 @@ const DB_INDEX_DEBOUNCE_MS = 2500;
 const DB_INDEX_OWNER_ATTR = 'custom-am-db-owner';
 const DB_INDEX_VERSION_ATTR = 'custom-am-db-version';
 const DB_INDEX_OWNER = 'siyuan-plugin-asset-management';
+const DB_INDEX_PLUGIN_NAME = 'siyuan-plugin-asset-management';
 const DB_INDEX_VERSION = '1';
 const DB_INDEX_SQL_CHUNK = 200;
 const DB_INDEX_CELL_CHUNK = 100;
@@ -67,10 +68,12 @@ const DB_INDEX_AV_ID_PATTERN = /^[0-9]{14}-[a-z0-9]{7}$/;
 /**
  * 列规格（顺序即建列顺序）。nameKey/fallback 走 i18n；key 存进
  * settings.indexDbKeys 持久化内核 keyID，列名匹配仅作兜底。
- * v3.0.0 迭代2/3（用户决策）：只保留固定稳定属性列——日均 / 剩余这类
- * 随时间与流水漂移的计算列，以及期望价 / 封面 / 详情（文本行与产品卡
- * 已承载，数据库定位为纯展示投影）均不入库。
- * 注意：期望价 / 封面 / 详情 / 日均 / 剩余的 keyID 仍可能存在于旧版
+ * v3.0.0 迭代2/3（用户决策）：日均 / 剩余这类随时间与流水漂移的计算列，
+ * 以及期望价 / 封面（文本行与产品卡已承载）不入库。
+ * v3.0.0 迭代5（用户定稿）：恢复「详情」列——文本行「打开详情」同款
+ * siyuan:// 深链（内核原生可点击），主键名称点击之外的第二入口，
+ * 桌面 / 移动 / 画廊视图通用。
+ * 注意：日均 / 剩余 / 期望价 / 封面的 keyID 仍可能存在于旧版
  * settings.indexDbKeys，ensureDatabase 的废列清理会按记录精确移除。
  */
 const DB_INDEX_COLUMNS = Object.freeze([
@@ -83,6 +86,7 @@ const DB_INDEX_COLUMNS = Object.freeze([
     { key: 'tags', nameKey: 'dbColTags', fallback: '标签', type: 'mSelect' },
     { key: 'brand', nameKey: 'dbColBrand', fallback: '品牌', type: 'select' },
     { key: 'channel', nameKey: 'dbColChannel', fallback: '途径', type: 'select' },
+    { key: 'detail', nameKey: 'dbColDetail', fallback: '详情', type: 'url' },
 ]);
 
 const DB_INDEX_COLUMN_KEYS = Object.freeze(DB_INDEX_COLUMNS.map(spec => spec.key));
@@ -446,8 +450,14 @@ function buildDesiredCells(asset, ctx) {
         if (channelLabel) push('channel', [channelLabel]);
     }
 
-    // v3.0.0 迭代3：期望价 / 封面 / 详情列已移除（数据库定位为纯展示投影，
-    // 深链与封面保护由文本行 / 资源引用索引块承担）。
+    // v3.0.0 迭代5（用户定稿）：恢复「详情」列——文本行「打开详情」同款
+    // siyuan:// 深链，内核原生渲染为可点击链接（桌面 / 移动 / 画廊通用），
+    // 与主键名称点击（宿主渲染层委托）互为双入口。
+    if (asset && asset.id) {
+        push('detail', 'siyuan://plugins/' + DB_INDEX_PLUGIN_NAME + '/asset?id='
+            + encodeURIComponent(String(asset.id)));
+    }
+    // v3.0.0 迭代3：期望价 / 封面列已移除（封面资源保护由资源引用索引块承担）。
     return cells;
 }
 

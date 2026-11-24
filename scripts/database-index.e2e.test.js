@@ -1,7 +1,8 @@
 /* engine-integration-test: database-index 引擎端到端（真实内核 6806）
- * 覆盖（v3.0.0 迭代4 独立行语义）：
+ * 覆盖（v3.0.0 迭代4/5 独立行语义）：
  *   建库（命名 / 日期格式 / 布局）→ 独立行（主键 = 资产名短文本，无块绑定）→
- *   写格 → 幂等 → 动态更新（资产改名 / 品牌变更逐格跟随）→ 废列迁移 →
+ *   详情深链列（文本行「打开详情」同款 siyuan:// 链接）→ 写格 → 幂等 →
+ *   动态更新（资产改名 / 品牌变更逐格跟随）→ 废列迁移 →
  *   历史绑定行迁移（移除绑行且锚块不受损——安全性关键断言）→
  *   行随资产走（删锚块行不消失；删资产行移除）→ 自清理
  */
@@ -141,9 +142,9 @@ async function main() {
     const av = await api('/api/av/getAttributeView', { id: settings.indexAvId });
     assert('database named', av.av.name === t('dbIndexName', '资产管理索引'));
     const colNames = av.av.keyValues.map(kv => kv.key.name);
-    const removedNames = ['日均', '剩余', '期望价', '封面', '详情'];
+    const removedNames = ['日均', '剩余', '期望价', '封面'];
     assert('removed legacy columns absent', removedNames.every(n => colNames.indexOf(n) < 0));
-    assert('column count = 10 (主键 + 9)', av.av.keyValues.length === 10);
+    assert('column count = 11 (主键 + 10)', av.av.keyValues.length === 11);
     const dateKeys = av.av.keyValues.filter(kv => kv.key.type === 'date');
     assert('date columns pure-date format', dateKeys.length === 3
         && dateKeys.every(kv => kv.key.dateFormat === 'year-month-day'));
@@ -178,6 +179,9 @@ async function main() {
     assert('primary key = short asset name (all 3)', !!(byNameRow['引擎测试实物A'] && byNameRow['引擎测试次卡B'] && byNameRow['引擎测试种草C']));
     assert('brand cell written', (byNameRow['引擎测试实物A'] || {})['品牌'] === '罗技');
     assert('prepaid remaining NOT in db (column removed)', !('剩余' in (byNameRow['引擎测试次卡B'] || {})));
+    assert('detail column = siyuan deep link (same as text-line 打开详情)',
+        (byNameRow['引擎测试实物A'] || {})['详情']
+        === 'siyuan://plugins/siyuan-plugin-asset-management/asset?id=' + encodeURIComponent(A1));
 
     // 6) 幂等断言
     const r2 = await engine.syncNow({ manual: true });
