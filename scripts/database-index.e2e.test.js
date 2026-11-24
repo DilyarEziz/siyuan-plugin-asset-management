@@ -25,7 +25,7 @@ const t = (key, fallback) => (i18n[key] != null ? i18n[key] : fallback);
 
 const settings = {
     indexEnabled: true,
-    indexFormat: 'database',
+    indexDatabaseEnabled: true,
     indexAutoSync: true,
     indexDocId: '',
     indexAvId: '',
@@ -119,12 +119,13 @@ async function main() {
     console.log('sync#1:', JSON.stringify(r1));
     if (!r1.ok) throw new Error('sync#1 failed');
 
-    // 3) 结构断言：命名 / 无日均剩余列 / 日期格式 / 布局
+    // 3) 结构断言：命名 / 迭代1-2 废列全部不存在 / 日期格式（含 isNotTime）/ 布局
     const av = await api('/api/av/getAttributeView', { id: settings.indexAvId });
     assert('database named', av.av.name === t('dbIndexName', '资产管理索引'));
     const colNames = av.av.keyValues.map(kv => kv.key.name);
-    assert('no 日均 column', colNames.indexOf('日均') < 0);
-    assert('no 剩余 column', colNames.indexOf('剩余') < 0);
+    const removedNames = ['日均', '剩余', '期望价', '封面', '详情'];
+    assert('removed legacy columns absent', removedNames.every(n => colNames.indexOf(n) < 0));
+    assert('column count = 10 (主键 + 9)', av.av.keyValues.length === 10);
     const dateKeys = av.av.keyValues.filter(kv => kv.key.type === 'date');
     assert('date columns pure-date format', dateKeys.length === 3
         && dateKeys.every(kv => kv.key.dateFormat === 'year-month-day'));
@@ -157,7 +158,6 @@ async function main() {
         byNameRow[name] = cells;
     });
     assert('prepaid remaining NOT in db (column removed)', !('剩余' in (byNameRow['引擎测试次卡B'] || {})));
-    assert('wishlist expected price 9.9', byNameRow['引擎测试种草C'] && byNameRow['引擎测试种草C']['期望价'] === '9.9');
 
     // 5) 幂等断言
     const r2 = await engine.syncNow({ manual: true });
@@ -190,7 +190,7 @@ async function main() {
     const finalInspect = await engine.inspect();
     assert('settled to 2 assets (kernel cascade removed row)', r5.stats.assets === 2);
     assert('inspect ready with 2 rows', finalInspect.ready === true && finalInspect.rowCount === 2);
-    assert('settings stable across syncs', settings.indexFormat === 'database' && !!settings.indexAvId);
+    assert('settings stable across syncs', settings.indexDatabaseEnabled === true && !!settings.indexAvId);
 
     // 8) 自清理：删测试文档 + 按 avId 精确清理本测试创建的未挂载数据库
     await api('/api/filetree/removeDocByID', { id: docId });

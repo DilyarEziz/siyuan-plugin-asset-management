@@ -8,23 +8,24 @@
  *
  * v3.0.0（索引数据库化 —— 索引文档升级为思源数据库投影）：
  *   - 新增 api/database-index.js：createDatabaseIndexEngine 在索引文档内维护思源
- *       数据库（属性视图）作为索引投影——表格 + 画廊双视图，每个资产一行（绑定行），
- *       结构化列（状态 / 类型 / 购入 / 到期 / 退役 / 日均 / 剩余 / 期望价 / 币种 /
- *       标签 / 品牌 / 途径 / 封面 / 详情深链）由引擎单向写入
+ *       数据库（属性视图）作为纯展示投影——表格 + 画廊双视图，每个资产一行（绑定行），
+ *       固定稳定列（状态 / 类型 / 购入 / 到期 / 退役 / 币种 / 标签 / 品牌 / 途径）
+ *       由引擎单向写入；日均 / 剩余 / 期望价 / 封面 / 详情不入库（迭代2/3 精简）
  *   - 绑定行架构：数据库行绑定 note-link 引擎维护的锚点段落块
  *       （/api/av/addAttributeViewBlocks srcs [{id, isDetached: false}]），
  *       行 ID ≠ 锚块 ID，映射经 getAttributeViewItemIDsByBoundIDs 每轮重建零持久化；
  *       锚块被删 → 行自动消失（内核行为），双链 / 块引用 / 点击拦截全链路零破坏
- *   - 索引形态开关：settings.indexFormat（'text' | 'database'，默认 text），
- *       设置页「笔记索引」卡片 segmented 切换，两形态共存可随时互切；
- *       database 形态下锚点行缩短为仅资产名（哈希幂等一次重写，块 ID 不变）
+ *   - 数据库展示开关：settings.indexDatabaseEnabled（默认开）——文本行永远
+ *       保持 v2.7 经典长格式（双链锚点层），数据库为纯展示投影常开叠加，
+ *       不再有形态切换；设置页「笔记索引」卡片提供开关
  *   - 列 keyID 持久化（settings.indexDbKeys）：建列显式生成合法 ID + 读回回写，
  *       同步按 keyID 解析（列名匹配兜底）；主键列名保留内核默认「主键」，
  *       用户可自行改名，引擎永不覆写列名；用户自加的列 / 视图 / 筛选不触碰
- *   - 同步时机：插件加载（force 首轮刷新跨天投影）、_onDataCommitted 防抖、
- *       跨天自动 force（日均 / 剩余随日期漂移）、设置页手动同步 / 修复
- *   - mAsset 封面列承担资源引用保护（内核 3.8.10「清理未引用资源」已实测
- *       扫描属性视图引用）；资源引用索引块继续保留双保险，稳定后另议去留
+ *   - 列精简（迭代2/3 用户决策）：日均 / 剩余漂移计算列与期望价 / 封面 / 详情
+ *       不入库，历史遗留列由废列清理按记录 keyID 自动移除
+ *   - 同步时机：插件加载（force 首轮，顺带补写日期格 isNotTime 标记）、
+ *       _onDataCommitted 防抖、跨天自动 force、设置页手动同步 / 修复
+ *   - 资源引用保护：由资源引用索引块（resource-index.js）独立承担，机制不变
  *   - 数据源架构不变：主数据仍是 petal 独立 JSON（事件溯源），数据库只是投影，
  *       可随时全量重建；FORMAL_SCHEMA 零改动
  *
@@ -1179,7 +1180,7 @@ document.addEventListener('input', this._onNonNegativeNumberInput, true);
             t: (key, fallback) => this._t(key, fallback),
             log: function () { console.warn.apply(console, ['[AssetManagement][noteLink]'].concat([].slice.call(arguments))); },
         });
-        // v3.0.0 索引数据库化：数据库投影引擎。仅在 indexFormat === 'database' 时写库；
+        // v3.0.0 索引数据库化：数据库投影引擎。仅在 indexDatabaseEnabled === true 时写库；
         // 与 noteLink 引擎共用索引文档与锚点行（数据库行绑定锚块，行→资产映射每轮重建）。
         // getAssetAnchorBlockId 借道 noteLink 的属性 SQL 定位 wishlist 锚块。
         this.databaseIndex = createDatabaseIndexEngine({
@@ -5456,7 +5457,7 @@ const snapshot = this._formalDomainStateSnapshot || {
         } catch (error) {
             console.warn('[AssetManagement][noteLink] scheduleSync failed:', error && error.message);
         }
-        // v3.0.0：数据库投影引擎同点调度（引擎内部按 indexFormat 守卫，text 模式 no-op）。
+        // v3.0.0：数据库投影引擎同点调度（引擎内部按 indexDatabaseEnabled 守卫）。
         try {
             if (this._unloaded || !this.databaseIndex) return;
             this.databaseIndex.scheduleSync();
@@ -12028,13 +12029,12 @@ closeProductCard() {
             const hPath = String(info.hPath || '/');
             const location = notebookName + ' / ' + hPath.replace(/^\/+/, '');
             const autoSync = settings.indexAutoSync !== false;
-            // v3.0.0 索引数据库化：形态切换 segmented（文本行 / 数据库）+ 形态专属提示。
-            const indexFormat = settings.indexFormat === 'database' ? 'database' : 'text';
-            const formatHint = indexFormat === 'database'
-                ? this._t('indexFormatDatabaseHint', '索引文档顶部维护思源数据库（表格 + 画廊视图），支持排序、筛选与分组；锚点行仅保留资产名。结构化列由插件写入，请勿改列名以外的单元格。')
-                : this._t('indexFormatTextHint', '每个资产一行文本（经典模式）。切换到数据库形态可获得原生排序 / 筛选 / 画廊视图，两种形态可随时互切。');
-            const formatSwitch = `<div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('indexFormatLabel', '索引形态'))}</span><div class="am-segmented" data-note-index-format-switch role="group"><button type="button" class="b3-button b3-button--small${indexFormat === 'text' ? ' b3-button--outline' : ''}" data-note-index-action="format" data-note-index-format="text"${indexFormat === 'text' ? ' aria-pressed="true"' : ''}${busy ? ' disabled' : ''}>${escapeHtml(this._t('indexFormatText', '文本行'))}</button><button type="button" class="b3-button b3-button--small${indexFormat === 'database' ? ' b3-button--outline' : ''}" data-note-index-action="format" data-note-index-format="database"${indexFormat === 'database' ? ' aria-pressed="true"' : ''}${busy ? ' disabled' : ''}>${escapeHtml(this._t('indexFormatDatabase', '数据库'))}</button></div></div>`;
-            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div>${formatSwitch}<p class="am-note-index-repair-hint">${escapeHtml(formatHint)}</p><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
+            // v3.0.0 迭代3：文本行永远保持经典格式（双链锚点层），数据库为纯展示
+            // 投影（默认开），不再有形态切换——两个引擎常开并存。
+            const dbDisplay = settings.indexDatabaseEnabled !== false;
+            const dbHint = this._t('indexDatabaseHint', '索引文档顶部维护思源数据库「资产管理索引」（表格 + 画廊），只写固定稳定列（状态 / 类型 / 日期 / 币种 / 标签 / 品牌 / 途径），支持排序、筛选与分组；下方文本行保持完整信息并承担笔记双链。');
+            const dbToggle = `<div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('indexDatabaseLabel', '数据库展示'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexDbDisplay" data-note-index-db-display ${dbDisplay ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`;
+            return `<div class="am-note-index-card am-note-index-card--ready"><div class="am-note-index-status"><span class="am-note-index-dot am-note-index-dot--ready" aria-hidden="true"></span><strong>${escapeHtml(this._t('noteIndexReady', '索引文档已连接'))}</strong></div><div class="am-note-index-document-title">${escapeHtml(title)}</div><div class="am-note-index-location">${escapeHtml(location)}</div></div>${dbToggle}<p class="am-note-index-repair-hint">${escapeHtml(dbHint)}</p><div class="am-form-row am-form-row--toggle am-note-index-switch-row"><span class="am-form-row__label">${escapeHtml(this._t('noteIndexAutoSync', '数据变更后自动同步'))}</span><label class="am-form-toggle"><input type="checkbox" name="noteIndexAutoSync" data-note-index-auto-sync ${autoSync ? 'checked' : ''}${busy ? ' disabled' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-note-index-actions">${button('open', this._t('noteIndexOpenDocument', '打开文档'), false, !info.docId)}${button('sync', this._t('noteIndexSyncNow', '立即同步'), true, false, this._t('noteIndexSyncing', '正在同步...'))}${button('repair', this._t('noteIndexRebuild', '修复索引'), false, false, this._t('noteIndexRebuilding', '正在修复索引...'))}</div><p class="am-note-index-repair-hint">${escapeHtml(this._t('noteIndexRebuildHint', '原地修复索引内容，不会新建文档，也不会更换已有资产块 ID。'))}</p>${inline}`;
         }
 
         if (state === 'closed') {
@@ -12175,6 +12175,29 @@ closeProductCard() {
                 }
                 noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
             }
+            // v3.0.0 迭代3：数据库展示开关（纯展示投影，默认开）。
+            if (target && target.matches && target.matches('[data-note-index-db-display]')) {
+                if (this._noteIndexBusyAction) return;
+                const token = this._beginNoteIndexSettingsAsync(binding, 'dbDisplay');
+                if (!token) return;
+                this._noteIndexBusyAction = 'dbDisplay';
+                noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
+                const saved = await this.saveSettings({ indexDatabaseEnabled: target.checked === true });
+                if (!this._isCurrentNoteIndexSettingsToken(token)) return;
+                this._noteIndexBusyAction = '';
+                if (!saved) {
+                    this._noteIndexInlineError = this._t('settingsSaveFail', '设置保存失败');
+                    this.showToast('⚠️ ' + this._noteIndexInlineError);
+                } else {
+                    this._noteIndexInlineError = '';
+                    // 开启后立即补一轮同步（引擎建库 / 补行由单一写入路径完成）。
+                    if (target.checked === true && this.databaseIndex) {
+                        try { await this.databaseIndex.syncNow({ manual: true }); }
+                        catch (error) { console.warn('[AssetManagement][databaseIndex] display enable sync failed:', error && error.message); }
+                    }
+                }
+                noteRoot.innerHTML = this._renderNoteIndexSettingsContent(this._noteIndexInspection);
+            }
         };
 
         noteRoot.onclick = async event => {
@@ -12183,8 +12206,6 @@ closeProductCard() {
                 ? event.target.closest('[data-note-index-action]') : null;
             if (!target || (noteRoot.contains && !noteRoot.contains(target))) return;
             const action = target.dataset.noteIndexAction;
-            // v3.0.0：形态切换按钮附带目标形态（data-note-index-format）。
-            const format = target.dataset.noteIndexFormat;
             const selectedId = String(this._noteIndexSelectedNotebookId || '');
             if (action === 'open') {
                 const docId = this._noteIndexInspection && this._noteIndexInspection.docId;
@@ -12226,20 +12247,6 @@ closeProductCard() {
                     return textResult;
                 },
                     'noteIndexRebuildDone', '修复完成', 'noteIndexRebuildFailed', '修复失败，请重试。');
-            }
-            if (action === 'format') {
-                // v3.0.0 索引数据库化：形态切换。先落 settings，再手动触发两引擎；
-                // 切回 text 时数据库块保留（内容停更，随时可切回）。
-                const targetFormat = format === 'database' ? 'database' : 'text';
-                return this._runNoteIndexAction(noteRoot, binding, 'format', async () => {
-                    const saved = await this.saveSettings({ indexFormat: targetFormat });
-                    if (saved === false) return { ok: false, error: 'failed to save index format' };
-                    await this.noteLink.syncNow({ manual: true, force: true });
-                    const dbResult = this.databaseIndex
-                        ? await this.databaseIndex.syncNow({ manual: true, force: targetFormat === 'database' }) : { ok: true };
-                    return dbResult && dbResult.ok === false ? dbResult : { ok: true };
-                },
-                    'indexFormatSwitchDone', '已切换', 'indexFormatSwitchFailed', '切换失败，请重试。');
             }
             if (action === 'redetect') return this._redetectNoteIndex(noteRoot, binding);
             if (action === 'retry') {

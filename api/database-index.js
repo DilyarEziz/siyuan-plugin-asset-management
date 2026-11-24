@@ -2,11 +2,13 @@
 /**
  * v3.0.0 索引数据库化 —— 资产索引文档数据库投影引擎（database-index engine）。
  *
- * 职责：当 settings.indexFormat === 'database' 时，在索引文档内维护一个思源
- * 数据库（属性视图）作为索引投影：表格 + 画廊双视图，每个资产一行（绑定行），
- * 只写固定稳定属性列（状态 / 类型 / 日期 / 币种 / 期望价 / 标签 / 品牌 /
- * 途径 / 封面 / 详情深链）。日均 / 剩余这类随时间与流水漂移的计算列不入库
- * （v3.0.0 迭代2 用户决策，展示职责留在插件面板与文本锚点行）。
+ * 职责：当 settings.indexDatabaseEnabled === true（默认开）时，在索引文档内
+ * 维护一个思源数据库（属性视图）作为纯展示投影：表格 + 画廊双视图，每个
+ * 资产一行（绑定行），只写固定稳定属性列（状态 / 类型 / 购入 / 到期 / 退役
+ * / 币种 / 标签 / 品牌 / 途径）。日均 / 剩余这类随时间与流水漂移的计算列，
+ * 以及期望价 / 封面 / 详情（文本行与产品卡已承载）均不入库
+ * （v3.0.0 迭代2/3 用户决策）。文本行由 note-link 引擎永远保持经典长格式
+ * （双链锚点层），本引擎只是叠加的展示层，两者常开并存。
  *
  * 架构铁律（Phase 0 内核实测结论，kernel 3.8.10）：
  *   1. 绑定行：行通过 /api/av/addAttributeViewBlocks srcs [{id: 锚块ID,
@@ -27,9 +29,11 @@
  *   6. 防递归：syncNow 全程持有 syncing 标志（与 note-link 引擎同款守卫）。
  *      saveSettings 回写 avId/carrierId 时宿主 _onDataCommitted 触发的
  *      scheduleSync 会被 syncing 守卫 no-op。
- *   7. mAsset 封面列同时承担资源引用保护（内核「清理未引用资源」扫描
- *      属性视图引用，已实测确认）；资源引用索引块（resource-index）在
- *      数据库形态下继续保留，双保险，稳定后由用户决定去留。
+ *   7. 资源引用保护：封面列已随列精简移除，资源清理保护由资源引用索引块
+ *      （resource-index.js）独立承担，机制不受影响。
+ *   8. 列精简迁移：列规格收缩（迭代2 去日均/剩余，迭代3 去期望价/封面/详情）
+ *      后，旧 settings.indexDbKeys 里的历史 keyID 由 ensureDatabase 废列
+ *      清理按记录精确移除对应列，用户自加的列一概不碰。
  */
 
 'use strict';
@@ -53,13 +57,15 @@ const DB_INDEX_SQL_CHUNK = 200;
 const DB_INDEX_CELL_CHUNK = 100;
 const DB_INDEX_RENDER_PAGE_SIZE = 200;
 const DB_INDEX_AV_ID_PATTERN = /^[0-9]{14}-[a-z0-9]{7}$/;
-const DB_INDEX_PLUGIN_NAME = 'siyuan-plugin-asset-management';
 
 /**
  * 列规格（顺序即建列顺序）。nameKey/fallback 走 i18n；key 存进
  * settings.indexDbKeys 持久化内核 keyID，列名匹配仅作兜底。
- * v3.0.0 迭代2（用户决策）：只保留固定稳定属性列——日均 / 剩余这类
- * 随时间与流水漂移的计算列不再入库（展示职责留在插件面板与文本锚点）。
+ * v3.0.0 迭代2/3（用户决策）：只保留固定稳定属性列——日均 / 剩余这类
+ * 随时间与流水漂移的计算列，以及期望价 / 封面 / 详情（文本行与产品卡
+ * 已承载，数据库定位为纯展示投影）均不入库。
+ * 注意：期望价 / 封面 / 详情 / 日均 / 剩余的 keyID 仍可能存在于旧版
+ * settings.indexDbKeys，ensureDatabase 的废列清理会按记录精确移除。
  */
 const DB_INDEX_COLUMNS = Object.freeze([
     { key: 'status', nameKey: 'dbColStatus', fallback: '状态', type: 'select' },
@@ -67,13 +73,10 @@ const DB_INDEX_COLUMNS = Object.freeze([
     { key: 'acquiredOn', nameKey: 'dbColAcquired', fallback: '购入日期', type: 'date' },
     { key: 'expiryOn', nameKey: 'dbColExpiry', fallback: '到期日期', type: 'date' },
     { key: 'retiredOn', nameKey: 'dbColRetired', fallback: '退役日期', type: 'date' },
-    { key: 'expectedPrice', nameKey: 'dbColExpected', fallback: '期望价', type: 'number' },
     { key: 'currency', nameKey: 'dbColCurrency', fallback: '币种', type: 'select' },
     { key: 'tags', nameKey: 'dbColTags', fallback: '标签', type: 'mSelect' },
     { key: 'brand', nameKey: 'dbColBrand', fallback: '品牌', type: 'select' },
     { key: 'channel', nameKey: 'dbColChannel', fallback: '途径', type: 'select' },
-    { key: 'cover', nameKey: 'dbColCover', fallback: '封面', type: 'mAsset' },
-    { key: 'detail', nameKey: 'dbColDetail', fallback: '详情', type: 'url' },
 ]);
 
 const DB_INDEX_COLUMN_KEYS = Object.freeze(DB_INDEX_COLUMNS.map(spec => spec.key));
@@ -116,13 +119,6 @@ function ymdToLocalMidnightMs(value) {
     if (!match) return null;
     const ms = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
     return Number.isFinite(ms) ? ms : null;
-}
-
-/** 金额分 → 元（两位以内小数）；非法输入返回 null。 */
-function minorToMajorNumber(amountMinor) {
-    const minor = Number(amountMinor);
-    if (!Number.isSafeInteger(minor) || minor <= 0) return null;
-    return Math.round(minor) / 100;
 }
 
 function chunkArray(list, size) {
@@ -253,7 +249,11 @@ function comparableCellValue(cellValue, type) {
     }
     if (type === 'date') {
         const date = value.date && typeof value.date === 'object' ? value.date : {};
-        return date.isNotEmpty === true && Number(date.content) > 0 ? String(Number(date.content)) : '';
+        // isNotTime 参与比较：v3.0.0 迭代2 写入的历史格缺该标记（渲染带 00:00），
+        // 迭代3 补写 isNotTime: true 时靠它驱动 diff 重写。
+        return date.isNotEmpty === true && Number(date.content) > 0
+            ? String(Number(date.content)) + (date.isNotTime === false ? '' : '|D')
+            : '';
     }
     if (type === 'number') {
         const number = value.number && typeof value.number === 'object' ? value.number : {};
@@ -280,8 +280,8 @@ function buildTypedValue(type, desired) {
     if (type === 'date') {
         const ms = Number(desired);
         return Number.isFinite(ms) && ms > 0
-            ? { type: 'date', date: { content: ms, isNotEmpty: true } }
-            : { type: 'date', date: { content: 0, isNotEmpty: false } };
+            ? { type: 'date', date: { content: ms, isNotEmpty: true, isNotTime: true } }
+            : { type: 'date', date: { content: 0, isNotEmpty: false, isNotTime: true } };
     }
     if (type === 'number') {
         const num = Number(desired);
@@ -382,11 +382,6 @@ function buildDesiredCells(asset, ctx) {
     }
     // v3.0.0 迭代2：日均 / 剩余计算列已随列精简移除（原 daily 分支曾因
     // assetFinancialEvents 作用域断裂静默抛 ReferenceError，连带删除）。
-    if (isWishlist && asset.wishlist
-        && Number.isSafeInteger(asset.wishlist.expectedAmountMinor)
-        && asset.wishlist.expectedAmountMinor > 0) {
-        push('expectedPrice', minorToMajorNumber(asset.wishlist.expectedAmountMinor));
-    }
     push('currency', [sanitizeCellText(asset.currency || 'CNY')]);
 
     const labels = tagLabelMap(domain.tags);
@@ -405,14 +400,8 @@ function buildDesiredCells(asset, ctx) {
         if (channelLabel) push('channel', [channelLabel]);
     }
 
-    const cover = asset && asset.cover;
-    if (cover && (cover.kind === 'upload' || cover.kind === 'workspaceAsset') && cover.assetPath) {
-        push('cover', [{ path: String(cover.assetPath), name: String(asset.name || '') }]);
-    }
-
-    push('detail', 'siyuan://plugins/' + DB_INDEX_PLUGIN_NAME + '/asset?id='
-        + encodeURIComponent(String(asset && asset.id || '')));
-
+    // v3.0.0 迭代3：期望价 / 封面 / 详情列已移除（数据库定位为纯展示投影，
+    // 深链与封面保护由文本行 / 资源引用索引块承担）。
     return cells;
 }
 
@@ -1021,7 +1010,7 @@ function createDatabaseIndexEngine(deps) {
         const opts = options || {};
         const settings = getSettings() || {};
         if (settings.indexEnabled !== true) return { ok: true, skipped: 'disabled' };
-        if (settings.indexFormat !== 'database') return { ok: true, skipped: 'textMode' };
+        if (settings.indexDatabaseEnabled !== true) return { ok: true, skipped: 'databaseDisabled' };
         if (!opts.manual && settings.indexAutoSync === false) return { ok: true, skipped: 'autoSyncDisabled' };
         const docId = normalizeSiYuanId(settings.indexDocId);
         if (!docId) return { ok: true, skipped: 'unconfigured' };
@@ -1171,7 +1160,7 @@ function createDatabaseIndexEngine(deps) {
         try {
             if (state.disposed || state.syncing || state.timer) return;
             const settings = getSettings() || {};
-            if (settings.indexEnabled !== true || settings.indexFormat !== 'database'
+            if (settings.indexEnabled !== true || settings.indexDatabaseEnabled !== true
                 || settings.indexAutoSync === false || !normalizeSiYuanId(settings.indexDocId)) return;
             state.timer = setTimeout(function () {
                 state.timer = null;
@@ -1190,7 +1179,7 @@ function createDatabaseIndexEngine(deps) {
     function getStatus() {
         const settings = getSettings() || {};
         return {
-            format: settings.indexFormat === 'database' ? 'database' : 'text',
+            display: settings.indexDatabaseEnabled === true,
             configured: !!normalizeSiYuanId(settings.indexAvId),
             avId: normalizeSiYuanId(settings.indexAvId),
             carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
@@ -1227,14 +1216,14 @@ function createDatabaseIndexEngine(deps) {
     async function inspect() {
         const settings = getSettings() || {};
         const base = {
-            format: settings.indexFormat === 'database' ? 'database' : 'text',
+            display: settings.indexDatabaseEnabled === true,
             enabled: settings.indexEnabled === true,
             docId: normalizeSiYuanId(settings.indexDocId),
             avId: normalizeSiYuanId(settings.indexAvId),
             carrierBlockId: normalizeSiYuanId(settings.indexCarrierBlockId),
             ready: false, rowCount: 0, lastSyncAt: state.lastSyncAt, lastError: state.lastError,
         };
-        if (base.format !== 'database' || !base.enabled || !base.docId) return base;
+        if (!base.display || !base.enabled || !base.docId) return base;
         try {
             const live = base.carrierBlockId && base.avId
                 && await verifyCarrierBlock(base.carrierBlockId, base.avId, null);
@@ -1282,5 +1271,4 @@ module.exports = {
     normalizeSiYuanId: normalizeSiYuanId,
     quoteSqlString: quoteSqlString,
     ymdToLocalMidnightMs: ymdToLocalMidnightMs,
-    minorToMajorNumber: minorToMajorNumber,
 };

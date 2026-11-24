@@ -182,8 +182,9 @@ const FORMAL_BACKUP_SETTING_KEYS = Object.freeze([
     // v2.5.0 笔记双链阶段1：资产索引文档配置（备份/导入与重置保留均走此白名单）。
     'indexEnabled', 'indexNotebookId', 'indexDocPath', 'indexDocId',
     'indexAutoSync', 'indexIncludeCover',
-    // v3.0.0 索引数据库化：形态开关 + 数据库投影定位（备份/导入与重置保留均走此白名单）。
-    'indexFormat', 'indexAvId', 'indexCarrierBlockId', 'indexDbKeys',
+    // v3.0.0 索引数据库化：数据库展示开关 + 数据库投影定位（备份/导入与重置保留均走此白名单）。
+    // 旧迭代键 indexFormat 已废弃（文本行 + 数据库常开并存，不再切形态）。
+    'indexDatabaseEnabled', 'indexAvId', 'indexCarrierBlockId', 'indexDbKeys',
     // v2.6.4 阶段1：汇率自动刷新开关（备份/导入与重置保留均走此白名单）。
     'exchangeRateAutoRefresh',
     // v2.6.4 筛选记忆：首页上次手动筛选快照（备份/导入与重置保留均走此白名单）。
@@ -1037,8 +1038,8 @@ function validateFormalBackupSettings(value, allowStorageMetadata) {
         indexDocId: normalized.indexDocId,
         indexAutoSync: normalized.indexAutoSync,
         indexIncludeCover: normalized.indexIncludeCover,
-        // v3.0.0 索引数据库化：形态开关与数据库投影定位随备份/导入往返。
-        indexFormat: normalized.indexFormat,
+        // v3.0.0 索引数据库化：数据库展示开关与投影定位随备份/导入往返。
+        indexDatabaseEnabled: normalized.indexDatabaseEnabled,
         indexAvId: normalized.indexAvId,
         indexCarrierBlockId: normalized.indexCarrierBlockId,
         indexDbKeys: cloneStorageSnapshot(normalized.indexDbKeys),
@@ -1231,12 +1232,13 @@ const DEFAULT_SETTINGS = Object.freeze(Object.assign({
     indexDocId: '',
     indexAutoSync: true,
     indexIncludeCover: false,
-    // v3.0.0 索引数据库化：'text'（经典文本行）| 'database'（思源数据库投影）。
-    indexFormat: 'text',
+    // v3.0.0 索引数据库化：数据库展示开关（文本行 + 数据库常开并存，
+    // 数据库定位为纯展示投影；默认开）。
+    indexDatabaseEnabled: true,
     // 数据库载体块与属性视图 ID（引擎建库后回写；空串 = 未创建）。
     indexAvId: '',
     indexCarrierBlockId: '',
-    // 列 key → 内核 keyID 映射（由 DB_INDEX_COLUMN_KEYS 白名单归一）。
+    // 列 key → 内核 keyID 映射（由 INDEX_DB_COLUMN_KEYS 白名单归一）。
     indexDbKeys: null,
     // v2.6.4 阶段1：汇率自动刷新开关（手动修正优先，自动刷新不得覆盖 manual 来源）。
     exchangeRateAutoRefresh: true,
@@ -2117,8 +2119,12 @@ function createStorage(plugin) {
     };
 }
 
-// v3.0.0 索引数据库化：数据库列 key 白名单（与 api/database-index.js DB_INDEX_COLUMNS
-// 保持一致；storage 不 require 该模块——构建 IIFE 注入顺序 storage 在前，故此处自持清单）。
+// v3.0.0 索引数据库化：indexDbKeys 白名单。保留全部历史 key（含已从数据库
+// 列规格移除的 dailyCost / remaining / expectedPrice / cover / detail）——
+// 旧 settings 的这些记录必须先过 normalize 抵达引擎，废列清理才能按
+// 记录的 keyID 精确移除列；清单与 api/database-index.js DB_INDEX_COLUMNS
+// 的历史超集保持一致（storage 不 require 该模块——构建 IIFE 注入顺序
+// storage 在前，故此处自持清单）。
 const INDEX_DB_COLUMN_KEYS = Object.freeze([
     'status', 'kind', 'acquiredOn', 'expiryOn', 'retiredOn',
     'dailyCost', 'remaining', 'expectedPrice', 'currency',
@@ -2194,8 +2200,9 @@ function normalizeSettings(raw) {
         indexDocId: validDocumentId(migrated.indexDocId) || '',
         indexAutoSync: migrated.indexAutoSync !== false,
         indexIncludeCover: migrated.indexIncludeCover === true,
-        // v3.0.0 索引数据库化：形态白名单 + 数据库投影定位归一（缺键回落 text / 空串 / null）。
-        indexFormat: migrated.indexFormat === 'database' ? 'database' : 'text',
+        // v3.0.0 索引数据库化：数据库展示开关（!== false 语义，缺键默认开；
+        // 旧迭代键 indexFormat 已废弃，normalize 直接剥除）。
+        indexDatabaseEnabled: migrated.indexDatabaseEnabled !== false,
         indexAvId: validDocumentId(migrated.indexAvId) || '',
         indexCarrierBlockId: validDocumentId(migrated.indexCarrierBlockId) || '',
         indexDbKeys: normalizeIndexDbKeys(migrated.indexDbKeys),
