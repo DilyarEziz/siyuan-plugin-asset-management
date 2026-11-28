@@ -8,7 +8,7 @@
  *   B. backfillSubscriptionPeriod（补录历史订阅周期）
  *     B-1 同事务写 subscriptionPayment + billing period + lifecycle + opLog；
  *         不改计费计划周期 / autoRenew / status / acquiredOn（与续订的关键差异）
- *     B-2 早于订阅开始日期的周期可补录，acquiredOn 不动
+ *     B-2 早于订阅开始日期的周期可补录；开始日期跟随到最早一期（见 S 组）
  *     B-3 结束日期晚于今天 → 拒绝且数据无变更
  *     B-4 与既有周期重叠 → 拒绝且数据无变更
  *     B-5 起止颠倒 / 金额非法 → 拒绝
@@ -22,6 +22,15 @@
  *     C-3 updateSubscriptionPeriod 金额与日期同事务（付款 void-and-replace + 周期重指）；
  *         不传 / 传空金额不动付款（原行为）
  *     C-4 编辑过的周期仍可删除（作废前身记录可引用已作废付款——存储校验回归）
+ *   S. 开始日期跟随订阅历程（用户实测：补录后产品卡 / 编辑表单的开始日期停在最初那天）
+ *     S-1 补录更早的一期 → acquiredOn = 该期开始日；补录非最早的一期 → 不变
+ *     S-2 时间轴改最早一期的开始日 → 跟随（前移 / 后移）；改非最早一期 → 不变
+ *     S-3 删除最早一期 → 跟随到剩下最早的一期；无周期 / 最早一期尚未开始时不处理
+        （开始日期不能被带到未来——陪伴天数与报表日期窗口会倒挂）
+ *     S-4 产品卡「开始日期 / 陪伴」与编辑表单（开始日期 + 多期摘要说明）随之同步，
+ *        且存储 / 报表校验通过
+ *   R. 加载后一次性对账（存量数据开始日期与订阅历程不一致 → 静默对齐并逐资产留审计；
+ *      已一致 / 尚未开始 / 已卸载时不写）
  *   D. 一致性
  *     D-1 删除已编辑的周期后，面板报表仍可用（报表层与存储层的引用校验口径一致）
  *   U. UI / 工具
@@ -168,13 +177,15 @@ const domainFingerprint = state => JSON.stringify([
         assert.equal(storedAsset.details.billingPlan.cycle, 'yearly', 'backfill never rewrites the current billing cycle');
         assert.equal(storedAsset.details.autoRenew, true, 'backfill leaves autoRenew untouched');
         assert.equal(storedAsset.status, 'active', 'backfill leaves status untouched');
-        assert.equal(storedAsset.acquiredOn, fixture.asset.acquiredOn,
-            'a period earlier than acquiredOn is allowed and acquiredOn stays unchanged');
+        assert.equal(storedAsset.acquiredOn, historicalStart,
+            'the subscription start date follows the earliest backfilled period (v3.0.0 用户实测：开始日期应跟随订阅历程)');
 
         const lifecycle = state['lifecycleEvents.json'].events
             .find(e => e.details && e.details.action === 'subscriptionPeriodBackfilled');
         assert.ok(lifecycle, 'backfill writes a subscriptionPeriodBackfilled lifecycle event');
         assert.equal(lifecycle.kind, 'statusChanged', 'backfill reuses the statusChanged kind with an action (no schema change)');
+        assert.equal(lifecycle.details.fromAcquiredOn, fixture.asset.acquiredOn, 'lifecycle records the previous start date');
+        assert.equal(lifecycle.details.toAcquiredOn, historicalStart, 'lifecycle records the new start date');
         assert.equal(lifecycle.details.periodId, backfilled.id, 'lifecycle references the new period');
         const opLog = state['operationLogs.json'].logs.find(l => l.type === 'subscription-backfill');
         assert.ok(opLog, 'backfill writes a subscription-backfill opLog');
@@ -330,6 +341,243 @@ const domainFingerprint = state => JSON.stringify([
         const snapshot = await plugin.storage.readFormalV2DomainSnapshot();
         assert.equal(snapshot.subscriptionPeriods.records.filter(r => !r.voidedAt).length, 1,
             'post-delete snapshot passes storage validation (voided predecessor may reference the voided payment)');
+    }
+
+    // ---------- S-1：补录 —— 更早则跟随，非最早则不变 ----------
+    {
+        const fixture = twoPeriodFixture();                      // A[-40,+5] B[+6,+36]，acquiredOn = -40
+        const { plugin, state } = await harnessWithFixture(fixture);
+        await plugin.backfillSubscriptionPeriod(SUB_ID, { startDate: dateKeyOffset(-200), endDate: dateKeyOffset(-100), amountMinor: 5000 });
+        assert.equal(state['assets.json'].assets.find(a => a.id === SUB_ID).acquiredOn, dateKeyOffset(-200),
+            'backfilling an earlier period moves the start date to it');
+        // 最早一期没变时 helper 原样返回：
+        const unchanged = plugin._syncSubscriptionStartDate(
+            state['assets.json'].assets.find(a => a.id === SUB_ID), state['subscriptionPeriods.json'].records, NOW);
+        assert.equal(unchanged.acquiredOn, dateKeyOffset(-200), 'no change when the earliest period is unchanged');
+    }
+
+    // ---------- S-1b：补录到靠后的空档 → 开始日期不变 ----------
+    {
+        const startA = dateKeyOffset(-200), endA = dateKeyOffset(-180);
+        const startB = dateKeyOffset(-20), endB = dateKeyOffset(10);   // A 与 B 之间空档 -179 .. -21
+        const asset = subscriptionAsset();                            // acquiredOn = -40（晚于 A：先对齐成 A 的开始日）
+        const aligned = Object.assign({}, asset, { acquiredOn: startA });
+        const payA = payment(PAY_A_ID, startA, 3000), payB = payment(PAY_B_ID, startB, 3000);
+        const periodA = period(PERIOD_A_ID, startA, endA, PAY_A_ID), periodB = period(PERIOD_B_ID, startB, endB, PAY_B_ID);
+        const { plugin, state } = createHarness([aligned]);
+        await plugin.storage.mutateFormalV2AssetDomain(() => ({ change: { financialEvents: [payA, payB], subscriptionPeriods: [periodA, periodB] } }));
+        plugin._financialEvents = [payA, payB];
+        plugin._subscriptionPeriods = [periodA, periodB];
+        plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
+        plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
+        plugin._formalDomainStateSnapshot.assets = [aligned];
+        await plugin.backfillSubscriptionPeriod(SUB_ID, { startDate: dateKeyOffset(-100), endDate: dateKeyOffset(-50), amountMinor: 4400 });
+        assert.equal(state['assets.json'].assets.find(a => a.id === SUB_ID).acquiredOn, startA,
+            'backfilling into a later gap leaves the start date alone');
+    }
+
+    // ---------- S-2：时间轴改最早一期 → 跟随；改非最早一期 → 不变 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin, state } = await harnessWithFixture(fixture);
+        const acquired = () => state['assets.json'].assets.find(a => a.id === SUB_ID).acquiredOn;
+        // 最新一期 B 的开始日后移 → 最早一期没变
+        await plugin.updateSubscriptionPeriod(SUB_ID, { periodId: PERIOD_B_ID, startDate: dateKeyOffset(10), endDate: dateKeyOffset(36) });
+        assert.equal(acquired(), fixture.asset.acquiredOn, 'editing a non-earliest period leaves the start date alone');
+        // 最早一期 A 的开始日前移
+        await plugin.updateSubscriptionPeriod(SUB_ID, { periodId: PERIOD_A_ID, startDate: dateKeyOffset(-45), endDate: dateKeyOffset(5) });
+        assert.equal(acquired(), dateKeyOffset(-45), 'moving the earliest period earlier moves the start date too');
+        const movedA = activePeriods(state).find(r => r.startDate === dateKeyOffset(-45));
+        // 再后移
+        await plugin.updateSubscriptionPeriod(SUB_ID, { periodId: movedA.id, startDate: dateKeyOffset(-35), endDate: dateKeyOffset(5) });
+        assert.equal(acquired(), dateKeyOffset(-35), 'moving the earliest period later moves the start date too');
+    }
+
+    // ---------- S-3：删除最早一期 → 跟随到剩下最早的一期；无周期 / 尚未开始时不处理 ----------
+    {
+        // 两期都已开始：A[-60,-40] B[-30,-10]，acquiredOn = A 的开始日。
+        const startA = dateKeyOffset(-60), endA = dateKeyOffset(-40);
+        const startB = dateKeyOffset(-30), endB = dateKeyOffset(-10);
+        const asset = Object.assign({}, subscriptionAsset(), { acquiredOn: startA });
+        const payA = payment(PAY_A_ID, startA, 3000), payB = payment(PAY_B_ID, startB, 3000);
+        const periodA = period(PERIOD_A_ID, startA, endA, PAY_A_ID), periodB = period(PERIOD_B_ID, startB, endB, PAY_B_ID);
+        const { plugin, state } = createHarness([asset]);
+        await plugin.storage.mutateFormalV2AssetDomain(() => ({ change: { financialEvents: [payA, payB], subscriptionPeriods: [periodA, periodB] } }));
+        plugin._financialEvents = [payA, payB];
+        plugin._subscriptionPeriods = [periodA, periodB];
+        plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
+        plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
+        plugin._formalDomainStateSnapshot.assets = [asset];
+        const acquired = () => state['assets.json'].assets.find(a => a.id === SUB_ID).acquiredOn;
+
+        await plugin.deleteSubscriptionPeriod(SUB_ID, PERIOD_A_ID);
+        assert.equal(acquired(), startB, 'deleting the earliest period moves the start date to the next one');
+        // readFormalV2DomainSnapshot 内部跑完整断言；同步后的资产是合法的 formal-v2 资产。
+        await plugin.storage.readFormalV2DomainSnapshot();
+
+        // 只剩「尚未开始」的一期（删掉当前期后留下提前续订的下一期）→ 开始日期不被带到未来。
+        const future = twoPeriodFixture();                        // A[-40,+5] 当前期，B[+6,+36] 提前续订
+        const futureHarness = await harnessWithFixture(future);
+        await futureHarness.plugin.deleteSubscriptionPeriod(SUB_ID, PERIOD_A_ID);
+        assert.equal(futureHarness.state['assets.json'].assets.find(a => a.id === SUB_ID).acquiredOn, future.asset.acquiredOn,
+            'a subscription whose earliest remaining period has not started keeps its recorded start date');
+        assert.ok(future.periodB.startDate > dateKeyOffset(0), 'precondition: the remaining period starts in the future');
+        let futureReport = null;
+        try { futureReport = futureHarness.plugin._buildFullFormalReport(); } catch (error) { futureReport = error; }
+        assert.ok(!(futureReport instanceof Error), 'the report stays available when only a future period remains');
+
+        // helper：无周期 / 已一致 → 原样返回
+        assert.equal(plugin._syncSubscriptionStartDate(asset, [], NOW), asset, 'no active periods → left as recorded (indeterminate)');
+        assert.equal(plugin._syncSubscriptionStartDate(Object.assign({}, asset, { acquiredOn: startB }), [periodB], NOW).acquiredOn, startB,
+            'already consistent → returned as is');
+    }
+
+    // ---------- S-4：产品卡「开始日期 / 陪伴」与编辑表单同步 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin, state } = await harnessWithFixture(fixture);
+        const historicalStart = dateKeyOffset(-300);
+        await plugin.backfillSubscriptionPeriod(SUB_ID, { startDate: historicalStart, endDate: dateKeyOffset(-250), amountMinor: 12000 });
+        plugin._subscriptionPeriods = state['subscriptionPeriods.json'].records.slice();
+        plugin._financialEvents = state['financialEvents.json'].events.slice();
+        plugin.assets = state['assets.json'].assets.slice();
+        plugin._formalDomainStateSnapshot.assets = plugin.assets;
+        assert.equal(plugin.assets.find(a => a.id === SUB_ID).acquiredOn, historicalStart, 'in-memory asset is synced');
+
+        // 产品卡
+        await plugin.openFormalProductCard(SUB_ID);
+        const card = plugin._productCardHost.querySelector('.am-product-card-mask .am-product-card');
+        assert.match(card.innerHTML, new RegExp('开始日期</span><strong>' + historicalStart + '</strong>'),
+            'the product card start date row shows the earliest period start');
+        const companion = card.innerHTML.match(/陪伴<\/span><strong>(\d+) 天<\/strong>/);
+        assert.ok(companion, 'the companion-days row is rendered');
+        const todayKey = dateKeyOffset(0);
+        const diffDays = Math.round((Date.UTC(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 1, Number(todayKey.slice(8, 10)))
+            - Date.UTC(Number(historicalStart.slice(0, 4)), Number(historicalStart.slice(5, 7)) - 1, Number(historicalStart.slice(8, 10)))) / 86400000);
+        assert.equal(Number(companion[1]), diffDays, 'companion days are counted from the synced start date');
+
+        // 编辑表单：开始日期 = 最早一期；多于一期 → 摘要说明
+        plugin.closeProductCard();
+        plugin.openFormalAssetSheet('virtualSubscription', { asset: plugin.assets.find(a => a.id === SUB_ID), id: SUB_ID });
+        const formMask = global.document.querySelector('.am-edit-sheet-mask');
+        assert.ok(formMask, 'edit sheet opens');
+        assert.equal(formMask.querySelector('input[name="acquiredOn"]').value, historicalStart,
+            'the edit form start date equals the earliest period start (consistent with the product card)');
+        assert.equal(formMask.querySelector('input[name="periodEnd"]').value, fixture.periodB.endDate,
+            'the edit form expiry equals the latest period end');
+        const hint = formMask.querySelector('.am-form-card__hint');
+        assert.ok(hint, 'multi-period subscriptions show the summary hint');
+        assert.match(hint.textContent, /共 3 期记录/, 'the hint states the number of periods');
+        formMask.remove();
+
+        // 单期订阅：不出说明
+        const single = { asset: fixture.asset, payA: fixture.payA, periodA: fixture.periodA };
+        const singleHarness = createHarness([Object.assign({}, single.asset, { acquiredOn: single.periodA.startDate })]);
+        singleHarness.plugin.openFormalAssetSheet('virtualSubscription', { asset: singleHarness.plugin.assets[0], id: SUB_ID });
+        const singleMask = global.document.querySelector('.am-edit-sheet-mask');
+        assert.equal(singleMask.querySelector('.am-form-card__hint'), null, 'a single-period subscription shows no summary hint');
+        singleMask.remove();
+
+        // 报表可用
+        let report = null;
+        try { report = plugin._buildFullFormalReport(); } catch (error) { report = error; }
+        assert.ok(!(report instanceof Error), 'the formal report stays available after the sync');
+    }
+
+    // ---------- R：加载后一次性对账（存量数据：开始日期与订阅历程不一致） ----------
+    {
+        const seed = async (plugin, state, asset, payments, periods) => {
+            await plugin.storage.mutateFormalV2AssetDomain(() => ({ change: { financialEvents: payments, subscriptionPeriods: periods } }));
+            plugin._financialEvents = payments.slice();
+            plugin._subscriptionPeriods = periods.slice();
+            plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
+            plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
+            plugin._formalDomainStateSnapshot.assets = state['assets.json'].assets.slice();
+            plugin.assets = state['assets.json'].assets.slice();
+        };
+
+        // R-1：存量不一致（用户实测形态：历程最早一期早于资产上记录的开始日期）→ 对齐并留审计
+        {
+            const startA = dateKeyOffset(-200), endA = dateKeyOffset(-170);
+            const staleAsset = Object.assign({}, subscriptionAsset(), { acquiredOn: dateKeyOffset(-40) });
+            const { plugin, state } = createHarness([staleAsset]);
+            await seed(plugin, state, staleAsset, [payment(PAY_A_ID, startA, 3000)], [period(PERIOD_A_ID, startA, endA, PAY_A_ID)]);
+            const opLogsBefore = state['operationLogs.json'].logs.length;
+            const lifecycleBefore = state['lifecycleEvents.json'].events.length;
+            const result = await plugin._reconcileSubscriptionStartDates();
+            assert.equal(result.synced, 1, 'one asset was synced');
+            assert.equal(state['assets.json'].assets.find(a => a.id === SUB_ID).acquiredOn, startA,
+                'the stored start date now equals the earliest period start');
+            assert.equal(plugin.assets.find(a => a.id === SUB_ID).acquiredOn, startA, 'the in-memory asset is synced too');
+            const newLogs = state['operationLogs.json'].logs.slice(0, state['operationLogs.json'].logs.length - opLogsBefore);
+            assert.equal(newLogs.length, 1, 'the reconciliation writes exactly one audit log');
+            assert.equal(newLogs[0].type, 'update', 'audited as an update');
+            assert.equal(newLogs[0].field, 'acquiredOn', 'the audit log names the changed field');
+            assert.equal(newLogs[0].oldValue.acquiredOn, dateKeyOffset(-40), 'audit log keeps the previous start date');
+            assert.equal(newLogs[0].newValue.acquiredOn, startA, 'audit log keeps the new start date');
+            assert.equal(state['lifecycleEvents.json'].events.length, lifecycleBefore, 'reconciliation does not invent lifecycle events');
+            await plugin.storage.readFormalV2DomainSnapshot();       // 严格校验通过
+            // 再跑一次：已一致 → 不写
+            const again = await plugin._reconcileSubscriptionStartDates();
+            assert.equal(again.synced, 0, 'a second run finds nothing to do');
+            assert.equal(state['operationLogs.json'].logs.length, opLogsBefore + 1, 'no extra audit log on the second run');
+        }
+
+        // R-2：混合——仅「最早一期已开始且不一致」的资产被同步
+        {
+            const idStale = 'e2100000-0000-4000-8000-0000000000d1';
+            const idFuture = 'e2100000-0000-4000-8000-0000000000d2';
+            const idOk = 'e2100000-0000-4000-8000-0000000000d3';
+            const mk = id => Object.assign({}, subscriptionAsset(), { id: id, acquiredOn: dateKeyOffset(-40) });
+            const pastStart = dateKeyOffset(-150), pastEnd = dateKeyOffset(-120);
+            const futureStart = dateKeyOffset(10), futureEnd = dateKeyOffset(40);
+            const okStart = dateKeyOffset(-40), okEnd = dateKeyOffset(-10);
+            const payFor = (pid, aid, eff) => normalizeFinancialRecord({
+                id: pid, assetId: aid, occurredAt: NOW, effectiveDate: eff, createdAt: NOW, source: 'user',
+                correlationId: null, note: '', metadata: {}, replacesEventId: null, voidedAt: null,
+                direction: 'outflow', eventType: 'subscriptionPayment', currency: 'CNY', amountMinor: 1,
+            });
+            const perFor = (pid, aid, st, en, pay) => normalizeSubscriptionPeriodRecord({
+                id: pid, assetId: aid, occurredAt: NOW, effectiveDate: st, createdAt: NOW, source: 'user',
+                correlationId: null, note: '', metadata: {}, replacesEventId: null, voidedAt: null,
+                kind: 'billing', startDate: st, endDate: en, paymentEventId: pay,
+            }, { now: NOW });
+            const payments = [
+                payFor('e4100000-0000-4000-8000-0000000000d1', idStale, pastStart), payFor('e4100000-0000-4000-8000-0000000000d2', idFuture, futureStart),
+                payFor('e4100000-0000-4000-8000-0000000000d3', idOk, okStart),
+            ];
+            const periods = [
+                perFor('e3100000-0000-4000-8000-0000000000d1', idStale, pastStart, pastEnd, 'e4100000-0000-4000-8000-0000000000d1'),
+                perFor('e3100000-0000-4000-8000-0000000000d2', idFuture, futureStart, futureEnd, 'e4100000-0000-4000-8000-0000000000d2'),
+                perFor('e3100000-0000-4000-8000-0000000000d3', idOk, okStart, okEnd, 'e4100000-0000-4000-8000-0000000000d3'),
+            ];
+            const { plugin, state } = createHarness([mk(idStale), mk(idFuture), mk(idOk)]);
+            await seed(plugin, state, null, payments, periods);
+            const result = await plugin._reconcileSubscriptionStartDates();
+            assert.equal(result.checked, 3, 'all assets are checked');
+            assert.equal(result.synced, 1, 'only the stale one is synced');
+            const byId = id => state['assets.json'].assets.find(a => a.id === id).acquiredOn;
+            assert.equal(byId(idStale), pastStart, 'stale asset follows its earliest period');
+            assert.equal(byId(idFuture), dateKeyOffset(-40), 'a subscription that has not started keeps its recorded start date');
+            assert.equal(byId(idOk), dateKeyOffset(-40), 'a consistent asset is untouched');
+            await plugin.storage.readFormalV2DomainSnapshot();
+        }
+
+        // R-3：插件已卸载 → 直接返回，不碰数据
+        {
+            const fixture = twoPeriodFixture();
+            const { plugin, state } = await harnessWithFixture(fixture);
+            plugin._unloaded = true;
+            const before = JSON.stringify(state['assets.json']);
+            const result = await plugin._reconcileSubscriptionStartDates();
+            assert.deepEqual(result, { checked: 0, synced: 0 }, 'no-op after unload');
+            assert.equal(JSON.stringify(state['assets.json']), before, 'nothing is written');
+            plugin._unloaded = false;
+        }
+
+        // R-4：加载挂钩确实存在（静态断言——loadAssets 不在 harness 的自动化路径里）
+        assert.match(source, /void this\._reconcileSubscriptionStartDates\(\)\.catch\(/,
+            'loadAssets kicks off the one-time reconciliation silently');
     }
 
     // ---------- D-1：删除已编辑的周期后，面板报表必须可用（用户实测回归） ----------

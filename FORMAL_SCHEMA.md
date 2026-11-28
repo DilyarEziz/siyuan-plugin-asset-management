@@ -88,8 +88,10 @@ v0.18 引入 formal-v2 schemaGeneration。v0.17 的 formal-v1 数据**不会自�
 
 - **补录历史订阅周期**：`backfillSubscriptionPeriod` 在同一事务创建 `subscriptionPayment` financial event（`effectiveDate = startDate`）+ billing period + lifecycle（`kind='statusChanged'`、`details.action='subscriptionPeriodBackfilled'`）+ operationLog（type `subscription-backfill`）。
   - 仅用于历史：`endDate` 不得晚于今天；未来的周期走续订。
-  - **不改** `details.billingPlan.cycle` / `autoRenew` / `status` / `acquiredOn`——计费周期只用于推算默认结束日，不落盘（补一段历史上的月付不得改写当前年付计划）。
-  - 与既有有效周期不得重叠，允许空档；补录早于 `acquiredOn` 的周期合法（周期与 `acquiredOn` 之间没有不变式约束）。
+  - **不改** `details.billingPlan.cycle` / `autoRenew` / `status`——计费周期只用于推算默认结束日，不落盘（补一段历史上的月付不得改写当前年付计划）；`acquiredOn` 按下文「开始日期跟随订阅历程」同步。
+  - 与既有有效周期不得重叠，允许空档。
+- **开始日期跟随订阅历程**：订阅资产存在有效周期、且最早一期的开始日不晚于今天时，`acquiredOn` ≡ 最早一期的开始日。由补录、编辑周期起止、删除周期在同一事务内同步（变更写入对应 lifecycle 事件的 `fromAcquiredOn / toAcquiredOn`），产品卡的「开始日期 / 陪伴」、编辑表单的开始日期、列表与报表随之保持一致。两类情况不处理：没有有效周期（indeterminate，开始日期仍以资产记录为准）；最早一期在今天之后（订阅尚未开始，开始日期不得被带到未来）。续订只追加更晚的一期，不改变最早一期。
+  加载完成后执行一次性对账（`_reconcileSubscriptionStartDates`）：存量不一致的资产在同一事务内对齐，并逐资产写 operationLog（type `update`、field `acquiredOn`）；已一致、尚未开始或没有周期时不产生写入。
 - **周期管理**：任意一期 active 周期均可删除（必须保留至少 1 期；同事务 void 其付款）；任意一期的付款金额均可按 `periodId` void-and-replace 更正；编辑周期时起止日期与金额在同一事务保存。
 - **界面层边界规则**（引擎不变，仍只强制「不重叠」）：编辑周期时，与相邻周期相连的一侧（前一期结束日 + 1 天 = 本期开始日，或本期结束日 + 1 天 = 后一期开始日）在界面上锁定；有空档的一侧只能在空档内调整（开始日期 ≥ 前一期结束日 + 1，结束日期 ≤ 后一期开始日 − 1）。由此最早一期的开始、最晚一期的结束总是可调，前后相连的中间周期两侧锁定（仅金额可改）。
 - **补录的界面约束**：补录按「未覆盖区间」限定作用域——两期之间的空档（作用域 = 该空档：前一期结束日 + 1 ~ 后一期开始日 − 1）与最早一期之前（上界 = 最早一期开始日 − 1）；日期选择器只能选作用域内且不晚于今天的日期。最新一期结束之后到现在的未覆盖时段不走补录而走续订（该期结束日可在今天之后）。

@@ -13396,6 +13396,8 @@
 .am-fpc1-divider, .am-form-card__divider { height: 1px; background: var(--b3-border-color); margin: 2px 0; }
 .am-edit-sheet.am-physical-sheet .am-form-basic-card .am-fpc1-row + .am-fpc1-divider { margin-top: 4px; }
 .am-form-card { margin: 0 0 12px; padding: 4px 16px; border: 2px solid var(--b3-border-color); border-radius: 20px; background: var(--b3-theme-surface); }
+/* v3.0.0：表单卡片内的说明文字（订阅多期摘要说明）。 */
+.am-form-card__hint { margin: 0; padding: 0 0 10px; font-size: 12px; line-height: 1.6; color: var(--b3-text-color-secondary); }
 /* 阶段2（表单美观）：card head（自动续费/保修/状态/目标日均）与 .am-fpc1-row 统一 42px 行节奏 */
 .am-form-card__head { margin: 0; border: 0; background: transparent; min-height: 42px; padding: 0; }
 .am-form-card__head.am-form-row--toggle, .am-form-card__head.am-form-row--between { display: flex; align-items: center; justify-content: space-between; }
