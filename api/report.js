@@ -239,7 +239,11 @@ function validateFormalReportSidecars(assets, sidecars) {
         }
     });
     sidecars.subscriptionPeriods.forEach((record, recordIndex) => {
-        if (record.paymentEventId == null) return;
+        // v3.0.0：已 void 的周期记录不校验付款引用——与 storage.assertFormalDomainSnapshot 同口径。
+        // 删除周期会作废该期付款，而此期经编辑留下的 void 前身记录仍引用这笔付款；
+        // 首版只放宽了存储层，这里漏同步，导致删除后面板顶部报「正式报表数据不可用」。
+        // 报表聚合只读有效周期（periodPaymentAmountMinor 等亦容忍已 void 付款）。
+        if (record.paymentEventId == null || record.voidedAt) return;
         const event = financialById.get(record.paymentEventId);
         if (!event || event.assetId !== record.assetId
             || event.eventType !== 'subscriptionPayment' || event.direction !== 'outflow'

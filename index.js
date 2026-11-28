@@ -3722,7 +3722,7 @@ function validateFormalReportSidecars(assets, sidecars) {
         }
     });
     sidecars.subscriptionPeriods.forEach((record, recordIndex) => {
-        if (record.paymentEventId == null) return;
+        if (record.paymentEventId == null || record.voidedAt) return;
         const event = financialById.get(record.paymentEventId);
         if (!event || event.assetId !== record.assetId
             || event.eventType !== 'subscriptionPayment' || event.direction !== 'outflow'

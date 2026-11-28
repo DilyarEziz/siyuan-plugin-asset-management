@@ -22,6 +22,8 @@
  *     C-3 updateSubscriptionPeriod 金额与日期同事务（付款 void-and-replace + 周期重指）；
  *         不传 / 传空金额不动付款（原行为）
  *     C-4 编辑过的周期仍可删除（作废前身记录可引用已作废付款——存储校验回归）
+ *   D. 一致性
+ *     D-1 删除已编辑的周期后，面板报表仍可用（报表层与存储层的引用校验口径一致）
  *   U. UI / 工具
  *     U-0 subtractBillingCycle（周期逆运算 + 不重叠性质）
  *     U-1 补录 sheet 结构 + 智能默认值（最早一期之前的那一期，上限今天）
@@ -328,6 +330,40 @@ const domainFingerprint = state => JSON.stringify([
         const snapshot = await plugin.storage.readFormalV2DomainSnapshot();
         assert.equal(snapshot.subscriptionPeriods.records.filter(r => !r.voidedAt).length, 1,
             'post-delete snapshot passes storage validation (voided predecessor may reference the voided payment)');
+    }
+
+    // ---------- D-1：删除已编辑的周期后，面板报表必须可用（用户实测回归） ----------
+    //   v3.0.0 首版只放宽了存储层的引用校验，报表层（api/report.js）有一份重复校验没同步：
+    //   删除后留下的 void 前身记录指向已 void 的付款 → 面板顶部「正式报表数据不可用
+    //   subscriptionPeriods[i].paymentEventId has incompatible semantics」。
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin, state } = await harnessWithFixture(fixture);
+        // 编辑 A 的日期（金额未变 → 前身记录与现存记录共用同一笔付款），再删除 A。
+        const newStart = dateKeyOffset(-39);
+        await plugin.updateSubscriptionPeriod(SUB_ID, { periodId: PERIOD_A_ID, startDate: newStart, endDate: dateKeyOffset(5) });
+        const editedA = activePeriods(state).find(r => r.startDate === newStart);
+        await plugin.deleteSubscriptionPeriod(SUB_ID, editedA.id);
+        const voidedPredecessor = state['subscriptionPeriods.json'].records.find(r => r.id === PERIOD_A_ID);
+        assert.equal(voidedPredecessor.paymentEventId, PAY_A_ID, 'precondition: the voided predecessor still references its original payment');
+        assert.ok(state['financialEvents.json'].events.find(e => e.id === PAY_A_ID).voidedAt, 'precondition: that payment is voided by the deletion');
+
+        let report = null;
+        try { report = plugin._buildFullFormalReport(); } catch (error) { report = error; }
+        assert.ok(!(report instanceof Error), 'the formal report must stay available after deleting an edited period, got: ' + (report && report.message));
+        assert.ok(report && typeof report === 'object', 'a report object is returned');
+
+        // 面板整体渲染也不得落到「正式报表数据不可用」
+        const doc = global.document;
+        const dock = doc.createElement('div');
+        doc.body.appendChild(dock);
+        plugin.dockElement = dock;
+        plugin.renderDock();
+        assert.equal(dock.innerHTML.indexOf('正式报表数据不可用'), -1,
+            'the dock must not show the formal-data-unavailable error');
+        assert.equal(dock.innerHTML.indexOf('incompatible semantics'), -1, 'no raw validation message on the dock');
+        plugin.dockElement = null;
+        dock.remove();
     }
 
     // ---------- U-0：subtractBillingCycle（补录默认值的周期逆运算） ----------
