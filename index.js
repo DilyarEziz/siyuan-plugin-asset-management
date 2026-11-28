@@ -19231,19 +19231,47 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
                     + `<div class="am-product-timeline__meta"><span class="am-product-timeline__kind">${escapeHtml(kindLabel)}</span>${amountHtml}</div>`
                     + `</div></div>`;
             });
-            // periods 为降序（上 = 更晚）：index 行与其上一行之间若有未覆盖日期，插入空档标注。
+            // periods 为降序（上 = 更晚）。v3.0.0：每一段没有周期覆盖的时间都有自己的入口——
+            //   · 两期之间的空档：徽标「停用 N 天 · 补录」，作用域 = 这段空档（更早一期 | 更晚一期）；
+            //   · 最新一期之后到现在：顶部徽标「停用 / 待续订 N 天 · 续订」——走续订 sheet
+            //     （当前这期的结束日可能在今天之后，补录的「结束不晚于今天」不适用）；
+            //   · 最早一期之前：时间轴底部延续节点「+ 添加历史记录」。
+            const todayText = todayISO();
+            const gapEntryHtml = (label, attributeName, attributeValue, actionLabel, ariaLabel) =>
+                `<button type="button" class="am-product-timeline__gap-badge am-product-timeline__gap-btn" ${attributeName}="${escapeHtml(attributeValue)}" aria-label="${escapeHtml(ariaLabel)}"><span>${escapeHtml(label)}</span><span class="am-product-timeline__gap-sep" aria-hidden="true">·</span><span class="am-product-timeline__gap-action">${escapeHtml(actionLabel)}</span></button>`;
             const timelineRowsHtml = periodRowsHtml.map((html, index) => {
                 if (index === 0) return html;
-                const gapDays = gapDaysBetween(periods[index].endDate, periods[index - 1].startDate);
-                return (gapDays > 0
-                    ? `<div class="am-product-timeline__gap"><span class="am-product-timeline__gap-badge">${escapeHtml(this._t('subscriptionHistoryGapDays', '停用 {n} 天').replace('{n}', String(gapDays)))}</span></div>`
-                    : '') + html;
+                const earlierPeriod = periods[index];
+                const laterPeriod = periods[index - 1];
+                const gapDays = gapDaysBetween(earlierPeriod.endDate, laterPeriod.startDate);
+                if (gapDays <= 0) return html;
+                const label = this._t('subscriptionHistoryGapDays', '停用 {n} 天').replace('{n}', String(gapDays));
+                // 空档整段在今天之后（如两期都在未来）→ 没有可补录的历史日期，只标注不提供入口。
+                const entry = addBusinessDays(earlierPeriod.endDate, 1) <= todayText
+                    ? gapEntryHtml(label, 'data-period-add', earlierPeriod.id + '|' + laterPeriod.id,
+                        this._t('subscriptionGapBackfillBtn', '补录'),
+                        this._t('subscriptionGapBackfillAria', '{label}，在这段空档补录一期').replace('{label}', label))
+                    : `<span class="am-product-timeline__gap-badge">${escapeHtml(label)}</span>`;
+                return `<div class="am-product-timeline__gap">${entry}</div>` + html;
             }).join('');
-            // v3.0.0：「添加历史记录」做成时间轴的延续节点（底部）——历史记录加在更早（更靠下）的位置。
-            const addHistoryHtml = `<div class="am-product-timeline__item am-product-timeline__item--add"><span class="am-product-timeline__plus" aria-hidden="true">+</span><button type="button" class="am-product-timeline__add-btn" data-period-add>${escapeHtml(this._t('subscriptionPeriodAddBtn', '添加历史记录'))}</button></div>`;
-            const timelineHtml = (periods.length
-                ? `<div class="am-product-timeline">${timelineRowsHtml}${addHistoryHtml}</div>`
-                : `<div class="am-product-empty-bar">${escapeHtml(this._t('subscriptionEmpty', '暂无订阅周期记录'))}</div><div class="am-product-timeline am-product-timeline--empty">${addHistoryHtml}</div>`);
+            const latestPeriod = periods[0] || null;
+            const earliestPeriod = periods.length ? periods[periods.length - 1] : null;
+            // 最新一期结束日之后到今天（含今天）都没有周期覆盖的天数。
+            const trailingDays = latestPeriod ? gapDaysBetween(latestPeriod.endDate, addBusinessDays(todayText, 1)) : 0;
+            let leadingHtml = '';
+            if (trailingDays > 0) {
+                const autoRenewOn = !!(asset.details && asset.details.autoRenew);
+                const trailingLabel = this._t(autoRenewOn ? 'subscriptionHistoryPendingDays' : 'subscriptionHistoryGapDays',
+                    autoRenewOn ? '待续订 {n} 天' : '停用 {n} 天').replace('{n}', String(trailingDays));
+                leadingHtml = `<div class="am-product-timeline__gap am-product-timeline__gap--leading">`
+                    + gapEntryHtml(trailingLabel, 'data-trailing-renew', '1',
+                        this._t('subscriptionRenew', '续订'),
+                        this._t('subscriptionTrailingRenewAria', '{label}，续订补上这一段').replace('{label}', trailingLabel))
+                    + `</div>`;
+            }
+            const addHistoryHtml = `<div class="am-product-timeline__item am-product-timeline__item--add"><span class="am-product-timeline__plus" aria-hidden="true">+</span><button type="button" class="am-product-timeline__add-btn" data-period-add="${earliestPeriod ? '|' + escapeHtml(earliestPeriod.id) : ''}">${escapeHtml(this._t('subscriptionPeriodAddBtn', '添加历史记录'))}</button></div>`;
+            const timelineHtml = (periods.length ? '' : `<div class="am-product-empty-bar">${escapeHtml(this._t('subscriptionEmpty', '暂无订阅周期记录'))}</div>`)
+                + `<div class="am-product-timeline${periods.length ? '' : ' am-product-timeline--empty'}">${leadingHtml}${timelineRowsHtml}${addHistoryHtml}</div>`;
             historySection = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('subscriptionPeriods', '订阅历程'))}</div>${timelineHtml}</section>`;
         }
         const coverContent = this.renderAssetCoverContent(asset, '📦', 'am-product-card__cover-image', 'am-product-card__cover-fallback');
@@ -20280,9 +20308,17 @@ const subscriptionAutoRenewChecked = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SU
         workflow('[data-formal-renew]', () => this.openRenewSheet(asset.id, host));
         // v2.4.1 阶段3：种草详情卡「更新价格」入口（仅 wishlist 渲染该按钮），sheet 与详情卡同 host。
         workflow('[data-wishlist-update-price]', () => this.openWishlistPriceSheet(asset.id, host));
-        // v3.0.0：订阅历程「添加历史记录」入口（时间轴底部延续节点，任何订阅状态常驻）——
-        // 补录中断前 / 更早的订阅周期（时间 + 金额），sheet 与详情卡同 host。
-        workflow('[data-period-add]', () => this.openSubscriptionBackfillSheet(asset.id, host));
+        // v3.0.0：补录入口按「未覆盖区间」限定作用域——两期之间空档的徽标、时间轴底部延续节点
+        // （data-period-add = "更早一期ID|更晚一期ID"，缺省的一侧留空），sheet 与详情卡同 host。
+        node.querySelectorAll('[data-period-add]').forEach(button => {
+            button.onclick = () => {
+                const pair = String(button.dataset.periodAdd || '').split('|');
+                this.openSubscriptionBackfillSheet(asset.id, host, { earlierId: pair[0] || '', laterId: pair[1] || '' });
+            };
+        });
+        // v3.0.0：最新一期之后到现在没有周期覆盖（已停订 / 待续订）→ 「续订」；续订 sheet 允许
+        // 结束日在今天之后，适合补上一直延续到现在的这一期。
+        workflow('[data-trailing-renew]', () => this.openRenewSheet(asset.id, host));
         // v2.6.8 / v3.0.0：订阅历程逐期操作收进「•••」菜单（资产卡同款下拉；挂到卡片宿主并抬到
         // 卡片遮罩之上）——编辑本期（日期按边界规则 + 金额）；删除本期（共 ≥2 期才提供，
         // 二次确认后同事务作废其付款，成功后原 host 重开详情卡刷新到期日 / 金额投影）。
@@ -24769,11 +24805,40 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
         return '<div class="am-fpc1-row"><span class="am-fpc1-row__label">' + escapeHtml(label) + '</span><span class="am-fpc1-row__value am-fpc1-row__value--static"><input type="hidden" name="' + escapeHtml(name) + '" value="' + escapeHtml(value || '') + '">' + escapeHtml(value || '—') + '<span class="am-period-lock">' + escapeHtml(lockText) + '</span></span></div>';
     }
 
-    /** v3.0.0：订阅周期域错误的用户可读文案——重叠走本地化提示，不再把 records[i] 下标透给用户。 */
+    /**
+     * v3.0.0：订阅周期域错误的用户可读文案——已知校验走本地化提示，
+     * 不再把 records[i] 下标、内部英文报错透给用户；未知错误原样透出便于排查。
+     */
     _friendlyPeriodError(error, fallback) {
         const message = error && error.message ? String(error.message) : '';
         if (/^subscription period overlaps/.test(message)) return this._t('subscriptionPeriodOverlap', '订阅周期不能与已有周期重叠');
+        if (/^invalid subscription payment amount/.test(message)) return this._t('subscriptionBackfillAmountRequired', '请填写这一期的金额（需大于 0）');
+        if (/^a backfilled subscription period must end on or before today/.test(message)) return this._t('subscriptionBackfillEndToday', '结束日期不能晚于今天');
+        if (/^invalid subscription period/.test(message)) return this._t('subscriptionPeriodInvalid', '订阅周期无效');
+        if (/^subscription period end date must not be before its start date/.test(message)) return this._t('subscriptionPeriodEndBeforeStart', '结束日期不能早于开始日期');
         return message || fallback;
+    }
+
+    /**
+     * v3.0.0：关闭并原 host 重开详情卡，保留正文滚动位置。
+     * 订阅历程连续补录 / 编辑多期时，重开卡片若回到顶部，用户每次都要重新滚回时间轴。
+     */
+    async _reopenProductCardKeepingScroll(id, host) {
+        let scrollTop = 0;
+        const scope = host || document;
+        try {
+            const body = scope.querySelector ? scope.querySelector('.am-product-card__body') : null;
+            if (body) scrollTop = Number(body.scrollTop) || 0;
+        } catch (error) { scrollTop = 0; }
+        this.closeProductCard();
+        // 调用方已在 try 里：数据此时已落盘，重开卡片自身出错不能变成「保存失败」的误导提示。
+        try { await this.openFormalProductCard(id, host); }
+        catch (error) { console.warn('[AssetManagement] reopen product card failed:', error && error.message); return; }
+        if (!scrollTop) return;
+        try {
+            const body = scope.querySelector ? scope.querySelector('.am-product-card__body') : null;
+            if (body) body.scrollTop = scrollTop;
+        } catch (error) { /* 滚动位置只是体验优化，失败不影响数据 */ }
     }
 
     /**
@@ -24804,8 +24869,7 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
                         try {
                             await this.deleteSubscriptionPeriod(asset.id, period.id);
                             this.showToast('✓ ' + this._t('subscriptionPeriodDeleted', '订阅周期已删除'));
-                            this.closeProductCard();
-                            this.openFormalProductCard(asset.id, host);
+                            await this._reopenProductCardKeepingScroll(asset.id, host);
                         } catch (error) {
                             this.showToast('⚠️ ' + (error && error.message ? error.message : 'delete failed'));
                         }
@@ -24817,73 +24881,81 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
     }
 
     /**
-     * v3.0.0：补录历史订阅 sheet（订阅历程时间轴底部「添加历史记录」入口）。
-     *   - 结构与 openRenewSheet / openSubscriptionPeriodSheet 同款液态玻璃小 sheet
-     *     （am-edit-sheet-mask.am-workflow-sheet-mask > am-edit-sheet.am-form-shell），
-     *     host 解析与详情卡一致（preferredHost 优先 → 同 stacking context）；
-     *   - 字段：计费周期（仅用于推算默认起止，不落盘——补一段历史上的月付不得改写
-     *     当前年付计划）、开始日期、结束日期、金额；
-     *   - 智能默认值：历史记录加在更早的位置，故默认 = 最早一期之前的那一期（按所选周期
-     *     往前推，月末钳制只会更早、不会与既有周期重叠），结束日钳制到今天以内；
-     *     金额默认 = 最早一期的付款金额；用户动过日期后不再整体覆盖；
-     *   - 选择器范围（让冲突在界面上不可能发生）：两个日期都置灰「今天以后」与「既有周期覆盖的
-     *     日期」；结束日另实时限制在开始日所在的空档内（不得越过后一期开始日 - 1）；
-   - 保存走 backfillSubscriptionPeriod（引擎仍做重叠校验兜底；失败 toast 友好文案且输入保留）；
-     *   - 成功后关闭 sheet 并原 host 重开详情卡刷新历程与金额投影。
+     * v3.0.0：补录历史订阅 sheet——按「未覆盖区间」限定作用域。
+     *   - 入口与作用域：时间轴上每一段没有周期覆盖的时间各有一个入口——
+     *       · 两期之间的空档：徽标「停用 N 天 · 补录」→ scope = { earlierId, laterId }；
+     *       · 最早一期之前（时间轴底部延续节点）：scope = { laterId: 最早一期 }；
+     *       · 最新一期之后到现在：走「续订」（时间轴顶部行），不在此处——当前这期的结束日
+     *         可能在今天之后，补录的「结束不晚于今天」不适用。
+     *     不传 scope 时默认取「最早一期之前」。
+     *   - 只能选作用域内的日期：开始日期 ∈ [前一期结束日 + 1, 后一期开始日 - 1]（缺省的一侧
+     *     不限，上界再与今天取小），结束日期 ∈ [开始日期, 同上界]——从界面上杜绝
+     *     「选好了才提示周期重叠」。
+     *   - 默认值：后面有一期 → 紧挨它之前的那一期（按所选周期往前推并落在空档内，月末钳制
+     *     只会更早）；后面没有一期 → 紧挨前一期之后的那一期；金额默认取相邻一期的付款金额。
+     *   - 计费周期只用于推算默认起止，不落盘（补一段历史上的月付不得改写当前年付计划）；
+     *   - 保存走 backfillSubscriptionPeriod（引擎仍校验重叠与「结束不晚于今天」；失败 toast
+     *     友好文案且输入保留）；成功后关闭 sheet 并保留滚动位置重开详情卡。
      */
-    openSubscriptionBackfillSheet(id, preferredHost) {
+    openSubscriptionBackfillSheet(id, preferredHost, scope) {
         const asset = (this.assets || []).find(item => item && item.id === id);
         if (!asset || asset.kind !== FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION || asset.status === 'wishlist') throw new Error('subscription asset is required');
         const host = preferredHost || this._productCardHost || this.dockElement || this._modalContainer || this._pluginOverlayRoot || document.body;
         const currency = asset.currency || 'CNY';
         const currentCycle = asset.details && asset.details.billingPlan && FORMAL_BILLING_CYCLES.indexOf(asset.details.billingPlan.cycle) >= 0 ? asset.details.billingPlan.cycle : 'monthly';
         const today = todayISO();
-        const earliestPeriod = (this._subscriptionPeriods || [])
-            .filter(item => item && item.assetId === id && !item.voidedAt)
-            .slice()
-            .sort((l, r) => String(l.startDate || '').localeCompare(String(r.startDate || '')) || String(l.endDate || '').localeCompare(String(r.endDate || '')))[0] || null;
-        // 既有有效周期（升序）：补录的一期必须整体落在它们之间的某一段空档里。
-        const existingPeriods = (this._subscriptionPeriods || [])
+        const activePeriods = (this._subscriptionPeriods || [])
             .filter(item => item && item.assetId === id && !item.voidedAt)
             .slice()
             .sort((l, r) => String(l.startDate || '').localeCompare(String(r.startDate || '')) || String(l.endDate || '').localeCompare(String(r.endDate || '')));
-        const blockAttr = existingPeriods.map(item => item.startDate + '~' + item.endDate).join(',');
-        // date 所在空档的可用区间：下界 = 其前最后一期结束日 + 1，上界 = 其后最早一期开始日 - 1。
-        const freeWindow = (date) => {
-            let before = null;
-            existingPeriods.forEach(item => { if (item.endDate < date && (!before || item.endDate > before.endDate)) before = item; });
-            const after = existingPeriods.find(item => item.startDate > date) || null;
-            return { floor: before ? addBusinessDays(before.endDate, 1) : '', ceiling: after ? addBusinessDays(after.startDate, -1) : '' };
-        };
-        const endLimit = (ceiling) => (ceiling && ceiling < today) ? ceiling : today;
+        const byId = periodId => activePeriods.find(item => item.id === periodId) || null;
+        const earlier = scope && scope.earlierId ? byId(scope.earlierId) : null;
+        let later = scope && scope.laterId ? byId(scope.laterId) : null;
+        if (!scope && activePeriods.length) later = activePeriods[0];
+        // 作用域区间 [floor, ceiling]；上界与今天取小（补录为历史语义）。
+        const floor = earlier ? addBusinessDays(earlier.endDate, 1) : '';
+        const ceiling = later ? addBusinessDays(later.startDate, -1) : today;
+        const upper = ceiling && ceiling < today ? ceiling : today;
         const computeDefaultDates = (cycle) => {
-            if (!earliestPeriod || !earliestPeriod.startDate) return { startDate: '', endDate: '' };
-            const startDate = subtractBillingCycle(earliestPeriod.startDate, cycle);
-            if (!startDate) return { startDate: '', endDate: '' };
-            let endDate = getSubscriptionPeriodEnd(startDate, cycle) || startDate;
-            if (endDate > today) endDate = today;
-            // 极端情况（最早一期远在未来，往前推一期仍晚于今天）→ 没有合法的历史区间，留空由用户选择。
-            if (startDate > endDate) return { startDate: '', endDate: '' };
-            return { startDate: startDate, endDate: endDate };
+            if (later) {
+                let startDate = subtractBillingCycle(later.startDate, cycle);
+                if (!startDate) return { startDate: '', endDate: '' };
+                if (floor && startDate < floor) startDate = floor;
+                if (startDate > upper) return { startDate: '', endDate: '' }; // 空档里放不下一期（如整段在今天之后）
+                let endDate = getSubscriptionPeriodEnd(startDate, cycle) || startDate;
+                if (endDate > upper) endDate = upper;
+                return { startDate: startDate, endDate: endDate };
+            }
+            if (earlier) {
+                const startDate = addBusinessDays(earlier.endDate, 1);
+                if (!startDate || startDate > today) return { startDate: '', endDate: '' };
+                let endDate = getSubscriptionPeriodEnd(startDate, cycle) || startDate;
+                if (endDate > today) endDate = today;
+                return { startDate: startDate, endDate: endDate };
+            }
+            return { startDate: '', endDate: '' };
         };
         const defaultDates = computeDefaultDates(currentCycle);
-        const defaultWindow = freeWindow(defaultDates.startDate);
-        // 金额默认 = 最早一期的付款金额（与要补的那一期相邻，多数情况同价，可改）。
+        // 金额默认 = 相邻一期的付款金额（优先紧邻的后一期；多数情况同价，可改）。
+        const adjacent = later || earlier || activePeriods[activePeriods.length - 1] || null;
         const defaultAmountMajor = (() => {
-            const payments = (this._financialEvents || []).filter(event => event && event.assetId === asset.id && event.eventType === 'subscriptionPayment' && !event.voidedAt);
-            if (!payments.length) return '';
-            payments.sort((l, r) => String(l.effectiveDate || '').localeCompare(String(r.effectiveDate || '')) || String(l.occurredAt || '').localeCompare(String(r.occurredAt || '')));
-            const earliest = payments[0];
-            return Number.isSafeInteger(earliest.amountMinor) ? minorToMajorString(earliest.amountMinor, currency) : '';
+            const payEvent = adjacent && adjacent.paymentEventId
+                ? (this._financialEvents || []).find(event => event && event.id === adjacent.paymentEventId && !event.voidedAt) : null;
+            return payEvent && Number.isSafeInteger(payEvent.amountMinor) ? minorToMajorString(payEvent.amountMinor, currency) : '';
         })();
+        const hintText = earlier && later
+            ? this._t('subscriptionBackfillGapHint', '补记这段空档里落下的一期：日期只能落在这段空档内（{floor} ~ {ceiling}），不会改动相邻周期。').replace('{floor}', floor).replace('{ceiling}', upper)
+            : (later
+                ? this._t('subscriptionBackfillBottomHint', '补记更早的一期：结束日期不能晚于 {ceiling}；不会改动当前计费计划与订阅开始日期。').replace('{ceiling}', upper)
+                : this._t('subscriptionBackfillHint', '用于补记中断前或更早的订阅：填上时间和金额即可。结束日期不能晚于今天；不会改动当前计费计划与订阅开始日期。'));
         const datePlaceholder = this._t('datePickerPlaceholder', '选择日期');
         const mask = document.createElement('div'); mask.className = 'am-edit-sheet-mask am-workflow-sheet-mask';
         mask.innerHTML = '<div class="am-edit-sheet am-form-shell am-period-edit-sheet"><div class="am-edit-sheet__grabber"></div><header class="am-edit-sheet__header am-form-shell__header"><button type="button" class="am-edit-sheet__close" data-close aria-label="' + escapeHtml(this._t('btnClose', '关闭')) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2 class="am-edit-sheet__title">' + escapeHtml(this._t('subscriptionBackfillTitle', '添加历史订阅')) + '</h2><span class="am-form-shell__header-spacer"></span></header><form data-backfill-form data-form><div class="am-edit-sheet__body am-form-shell__body"><div class="am-form-card"><div class="am-fpc1-rows">'
             + '<div class="am-fpc1-row"><span class="am-fpc1-row__label">' + escapeHtml(this._t('formalBillingCycle', '计费周期')) + '</span><span class="am-fpc1-row__value am-virtual-inline-select">' + this._renderGlassSelectCell('cycle', currentCycle, this._glassCycleOptions()) + '</span></div><div class="am-fpc1-divider"></div>'
-            + this._amDateCellHtml('startDate', this._t('formFieldStartDate', '开始日期'), defaultDates.startDate, '', today, blockAttr) + '<div class="am-fpc1-divider"></div>'
-            + this._amDateCellHtml('endDate', this._t('subscriptionBackfillEndDate', '结束日期'), defaultDates.endDate, defaultDates.startDate, endLimit(defaultWindow.ceiling), blockAttr) + '<div class="am-fpc1-divider"></div>'
+            + this._amDateCellHtml('startDate', this._t('formFieldStartDate', '开始日期'), defaultDates.startDate, floor, upper) + '<div class="am-fpc1-divider"></div>'
+            + this._amDateCellHtml('endDate', this._t('subscriptionBackfillEndDate', '结束日期'), defaultDates.endDate, defaultDates.startDate || floor, upper) + '<div class="am-fpc1-divider"></div>'
             + '<div class="am-fpc1-row"><span class="am-fpc1-row__label">' + escapeHtml(this._t('renewFieldAmount', '金额')) + '</span><input class="am-fpc1-row__value" type="number" name="amount" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="' + escapeHtml(defaultAmountMajor) + '"></div>'
-            + '</div></div><p class="am-product-hint">' + escapeHtml(this._t('subscriptionBackfillHint', '用于补记中断前或更早的订阅：填上时间和金额即可。结束日期不能晚于今天；不会改动当前计费计划与订阅开始日期。')) + '</p></div><footer class="am-form-shell__footer"><button type="submit" class="am-form-shell__save" data-save>' + escapeHtml(this._t('btnSave', '保存')) + '<span class="am-form-shell__save-spinner"></span></button></footer></form></div>';
+            + '</div></div><p class="am-product-hint">' + escapeHtml(hintText) + '</p></div><footer class="am-form-shell__footer"><button type="submit" class="am-form-shell__save" data-save>' + escapeHtml(this._t('btnSave', '保存')) + '<span class="am-form-shell__save-spinner"></span></button></footer></form></div>';
         // Escape 语义与 openSubscriptionPeriodSheet 一致：window capture 先于思源冒泡 handler 消费事件，
         // 且仅在 sheet 为 host 内最顶层插件 sheet 时关闭，避免误关详情卡 / 主 Dialog。
         const isTopmostPluginSheet = () => {
@@ -24916,38 +24988,35 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
         const cycleInput = form.querySelector('input[name="cycle"]');
         const startDateInput = form.querySelector('input[name="startDate"]');
         const endDateInput = form.querySelector('input[name="endDate"]');
+        const endCell = form.querySelector('[data-am-datepicker="endDate"]');
         const setEndDate = (value) => {
             endDateInput.value = value || '';
             const trigger = endDateInput.parentNode.querySelector('[data-am-date-trigger]');
             if (trigger) trigger.textContent = value || datePlaceholder;
         };
-        const startCell = form.querySelector('[data-am-datepicker="startDate"]');
-        const endCell = form.querySelector('[data-am-datepicker="endDate"]');
-        // 结束日按「开始日 + 周期」推算，并钳制到「开始日所在空档」的上界与今天以内。
+        // 结束日按「开始日 + 周期」推算，并钳制在作用域上界以内。
         const recomputeEndDate = () => {
             if (endDateManuallyEdited) return;
             const sd = (startDateInput && startDateInput.value) || '';
             if (!sd) { setEndDate(''); return; }
             const cy = (cycleInput && cycleInput.value) || 'monthly';
             let computed = getSubscriptionPeriodEnd(sd, cy) || sd;
-            const ceiling = freeWindow(sd).ceiling;
-            if (ceiling && computed > ceiling) computed = ceiling;
-            if (computed > today) computed = today;
+            if (computed > upper) computed = upper;
+            if (computed < sd) computed = sd;
             setEndDate(computed);
         };
-        // 实时收紧选择器范围：结束日不得早于开始日，不得越出开始日所在的空档或今天。
-        // 选择器每次渲染现读 data-am-*，改属性即生效——选好了才提示「周期重叠」的情况不会再出现。
+        // 结束日选择器实时收紧：不得早于开始日，不得越出作用域上界。
         const applyRanges = () => {
             const sd = (startDateInput && startDateInput.value) || '';
             if (endCell) {
-                endCell.setAttribute('data-am-min', sd || '');
-                endCell.setAttribute('data-am-max', endLimit(sd ? freeWindow(sd).ceiling : ''));
+                endCell.setAttribute('data-am-min', sd || floor);
+                endCell.setAttribute('data-am-max', upper);
             }
         };
         let endDateManuallyEdited = false;
         let datesTouched = false;
         if (cycleInput) cycleInput.addEventListener('change', () => {
-            // 没动过日期 → 换周期即整体换成「更早一期」的新默认值；动过 → 只按新周期重算结束日。
+            // 没动过日期 → 换周期即整体换成该周期下的默认一期；动过 → 只按新周期重算结束日。
             if (!datesTouched && !endDateManuallyEdited) {
                 const next = computeDefaultDates(cycleInput.value || 'monthly');
                 startDateInput.value = next.startDate;
@@ -24965,11 +25034,8 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
         if (startDateInput) startDateInput.addEventListener('change', () => {
             datesTouched = true;
             const sd = startDateInput.value || '';
-            // 手动设过的结束日若落不进新开始日所在的空档（早于开始日，或越过后一期），回到自动推算。
-            if (endDateManuallyEdited && endDateInput.value) {
-                const ceiling = freeWindow(sd).ceiling;
-                if (endDateInput.value < sd || (ceiling && endDateInput.value > ceiling)) endDateManuallyEdited = false;
-            }
+            // 手动设过的结束日若落不到新开始日之后，回到自动推算。
+            if (endDateManuallyEdited && endDateInput.value && endDateInput.value < sd) endDateManuallyEdited = false;
             recomputeEndDate();
             applyRanges();
         });
@@ -24982,14 +25048,10 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
             event.preventDefault();
             if (!this._validateFormBeforeSave(form)) return;
             if (submitting) return;
-            const startDate = String((form.elements.startDate && form.elements.startDate.value) || '');
-            const endDate = String((form.elements.endDate && form.elements.endDate.value) || '');
+            const startDate = String((startDateInput && startDateInput.value) || '');
+            const endDate = String((endDateInput && endDateInput.value) || '');
             if (!startDate || !endDate) {
                 this.showToast('⚠️ ' + this._t('subscriptionBackfillNeedDates', '请选择开始日期和结束日期'));
-                return;
-            }
-            if (startDate > endDate) {
-                this.showToast('⚠️ ' + this._t('subscriptionPeriodEndBeforeStart', '结束日期不能早于开始日期'));
                 return;
             }
             submitting = true;
@@ -24999,12 +25061,11 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
                 await this.backfillSubscriptionPeriod(id, {
                     startDate: startDate,
                     endDate: endDate,
-                    amount: form.elements.amount.value,
+                    amount: form.elements.amount ? form.elements.amount.value : '',
                 });
                 this.showToast('✓ ' + this._t('subscriptionBackfillSuccess', '历史订阅已添加'));
                 close();
-                this.closeProductCard();
-                this.openFormalProductCard(id, host);
+                await this._reopenProductCardKeepingScroll(id, host);
             } catch (error) {
                 submitting = false;
                 if (saveButton) { saveButton.disabled = false; saveButton.setAttribute('aria-busy', 'false'); }
@@ -25149,8 +25210,7 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
                 });
                 this.showToast('✓ ' + this._t('subscriptionPeriodEditSuccess', '订阅周期已更新'));
                 close();
-                this.closeProductCard();
-                this.openFormalProductCard(id, host);
+                await this._reopenProductCardKeepingScroll(id, host);
             } catch (error) {
                 submitting = false;
                 if (saveButton) { saveButton.disabled = false; saveButton.setAttribute('aria-busy', 'false'); }

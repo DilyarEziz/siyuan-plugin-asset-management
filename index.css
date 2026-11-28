@@ -13654,6 +13654,44 @@
     font-size: 11px;
     line-height: 1.5;
 }
+/* v3.0.0：空档徽标即入口（按钮形态）——整枚可点，「补录 / 续订」为主题色；
+   最小高度 28px 保证触控友好（按钮元素需重置背景与字体）。 */
+.am-product-timeline__gap-btn {
+    box-sizing: border-box;
+    gap: 0;
+    min-height: 28px;
+    padding: 4px 11px;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--b3-theme-on-background);
+    cursor: pointer;
+    transition: border-color 0.12s ease, background 0.12s ease;
+}
+.am-product-timeline__gap-btn:hover,
+.am-product-timeline__gap-btn:focus-visible {
+    border-color: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 55%, transparent);
+    background: var(--b3-list-hover);
+    outline: none;
+}
+.am-product-timeline__gap-sep { margin: 0 8px; color: var(--b3-text-color-secondary); }
+.am-product-timeline__gap-action { color: var(--b3-theme-primary, #3575f3); font-weight: 600; }
+
+/* 顶部：最新一期之后到现在都没有周期覆盖（已停订 / 待续订）——时间轴起点是一个虚线小圆。 */
+.am-product-timeline__gap--leading { margin-top: 2px; }
+.am-product-timeline__gap--leading::before { top: 5px; }
+.am-product-timeline__gap--leading::after {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    left: -19px; /* 与下方各期圆点同列同宽（9px，圆心落在竖线上） */
+    top: 0;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1px dashed var(--b3-border-color);
+    background: var(--b3-theme-background);
+}
 
 /* 底部延续节点：「+ 添加历史记录」——历史记录加在更早（更靠下）的位置，入口就放在时间轴的末端。 */
 .am-product-timeline__item.am-product-timeline__item--add { align-items: center; gap: 10px; padding: 4px 0 0 0; }

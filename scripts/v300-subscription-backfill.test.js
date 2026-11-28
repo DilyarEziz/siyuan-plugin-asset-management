@@ -29,15 +29,20 @@
  *     U-3 中间相连周期两侧锁定 / 空档内可调 / 空档标注 / 底部添加入口
  *     U-4 日期选择器可选范围（范围外置灰、越界翻页禁用）
  *     U-4b 日期选择器不可选区间（既有周期覆盖的日期置灰；范围现读）
- *     U-5 补录 sheet：一期整体落在同一段空档（结束日实时钳制到后一期前一天）
+ *     U-5 空档内补录：sheet 作用域限定在这段空档，默认 = 紧挨后一期之前的那一期；补进后时间轴变连续
  *     U-6 编辑周期 sheet：开始 / 结束互为约束
- *     U-7 「•••」菜单：编辑打开对应周期的 sheet；删除先确认再执行并重开卡片
+ *     U-7 「•••」菜单：编辑打开对应周期的 sheet；删除先确认再执行并原位重开卡片
+ *     U-8 入口接线（空档 / 底部节点 → 限定作用域的补录；顶部未覆盖段 → 续订）
+ *     U-9 连续补录：重开详情卡保留滚动位置
+ *     U-10 友好报错映射
  *
  * 走 production 路径：*_commitAssetAuditMutation -> storage.mutateFormalAssetDomain
  * （含 assertFormalDomainSnapshot 严格校验）。
  */
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { createHarness } = require('./formal-workflow-harness');
 const {
     newFormalV2Asset, normalizeSubscriptionPeriodRecord, normalizeFinancialRecord,
@@ -45,6 +50,8 @@ const {
     getSubscriptionPeriodEnd, subtractBillingCycle,
 } = require('../api/assets');
 const { minorToMajorString } = require('../api/algorithms');
+
+const source = fs.readFileSync(path.join(__dirname, '../src.template.js'), 'utf8');
 
 function dateKeyOffset(days) {
     const date = new Date(Date.now() + days * 86400000);
@@ -114,6 +121,8 @@ async function harnessWithFixture(fixture) {
     return { plugin, state };
 }
 
+const tailing = (timeline, row) => timeline.firstElementChild === row;
+const addDays = (dateKey, days) => new Date(Date.UTC(Number(dateKey.slice(0, 4)), Number(dateKey.slice(5, 7)) - 1, Number(dateKey.slice(8, 10)) + days)).toISOString().slice(0, 10);
 const activePeriods = state => state['subscriptionPeriods.json'].records.filter(r => !r.voidedAt);
 const livePayments = state => state['financialEvents.json'].events.filter(e => !e.voidedAt);
 const domainFingerprint = state => JSON.stringify([
@@ -362,16 +371,15 @@ const domainFingerprint = state => JSON.stringify([
         const today = dateKeyOffset(0);
         const startCell = backfillForm.querySelector('[data-am-datepicker="startDate"]');
         const endCell = backfillForm.querySelector('[data-am-datepicker="endDate"]');
-        assert.equal(startCell.getAttribute('data-am-max'), today, 'backfill start date cannot be later than today');
-        // 结束日上限 = 开始日所在空档的上界（默认开始日在最早一期之前 → 最早一期开始日的前一天），且不超过今天。
+        // 不传 scope = 「最早一期之前」这一段：上界 = 最早一期开始日的前一天（与今天取小），下界不限。
+        assert.equal(startCell.getAttribute('data-am-max'), dateKeyOffset(-41),
+            'start date is capped by the scope ceiling (earliest period start - 1, earlier than today)');
+        assert.equal(startCell.getAttribute('data-am-min'), null, 'the region before the earliest period has no lower bound');
         assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-41),
-            'backfill end date is capped by the free window of the start date');
+            'backfill end date is capped by the earliest period start - 1');
         assert.equal(endCell.getAttribute('data-am-min'), expectedStart, 'backfill end date cannot precede the start date');
-        const blocked = startCell.getAttribute('data-am-block');
-        for (const period of [fixture.periodA, fixture.periodB]) {
-            assert.ok(blocked.includes(period.startDate + '~' + period.endDate), 'days covered by existing periods are blocked: ' + period.id);
-        }
-        assert.ok(endCell.getAttribute('data-am-block') === blocked, 'both pickers block the same existing periods');
+        assert.match(backfillForm.querySelector('.am-product-hint').textContent, new RegExp(dateKeyOffset(-41)),
+            'the hint states the scope ceiling');
         backfillMask.remove();
     }
 
@@ -474,17 +482,28 @@ const domainFingerprint = state => JSON.stringify([
         const card = plugin._productCardHost && plugin._productCardHost.querySelector('.am-product-card-mask .am-product-card');
         assert.ok(card, 'detail card rendered');
         assert.match(card.innerHTML, /停用 38 天/, 'the gap between C and D is labelled with its length');
-        assert.equal((card.innerHTML.match(/停用 \d+ 天/g) || []).length, 1, 'connected periods produce no gap label');
-        const addButton = card.querySelector('[data-period-add]');
-        assert.ok(addButton, 'add-past-period entry is rendered');
+        assert.equal(card.querySelectorAll('.am-product-timeline__gap:not(.am-product-timeline__gap--leading)').length, 1,
+            'only the real gap between periods renders a gap row (connected periods do not)');
+        // C 与 D 之间的空档本身就是补录入口，作用域 = 这段空档（更早一期 | 更晚一期）。
+        const gapEntry = card.querySelector('[data-period-add="' + PERIOD_C_ID + '|' + PERIOD_D_ID + '"]');
+        assert.ok(gapEntry, 'the C–D gap is a backfill entry scoped to that gap');
+        assert.ok(gapEntry.closest('.am-product-timeline__gap'), 'the gap entry sits on the timeline line');
+        assert.equal(gapEntry.textContent.replace(/\s+/g, ''), '停用38天·补录', 'the gap entry is labelled with its length and the action');
+        // 底部延续节点：作用域 = 最早一期之前。
+        const addButton = card.querySelector('[data-period-add="|' + PERIOD_A_ID + '"]');
+        assert.ok(addButton, 'the bottom node is the entry for the region before the earliest period');
         const addRow = addButton.closest('.am-product-timeline__item--add');
-        assert.ok(addRow, 'add-past-period entry is the continuation node of the timeline');
+        assert.ok(addRow, 'the bottom node is the continuation node of the timeline');
         const timeline = card.querySelector('.am-product-timeline');
         assert.equal(timeline.lastElementChild, addRow, 'the continuation node is the last element of the timeline');
+        // 最新一期（D）结束在今天之前 → 顶部一行「待续订 N 天 · 续订」（该资产开着自动续费）。
+        const trailing = card.querySelector('[data-trailing-renew]');
+        assert.ok(trailing, 'a trailing uncovered stretch before today renders a renew entry');
+        assert.equal(trailing.textContent.replace(/\s+/g, ''), '待续订240天·续订', 'the trailing row is labelled with its length and the renew action');
+        assert.ok(tailing(timeline, trailing.closest('.am-product-timeline__gap')), 'the trailing row is the first element of the timeline');
         assert.equal(card.querySelectorAll('.am-subscription-history__header').length, 0, 'no header button');
         assert.equal(card.querySelectorAll('[data-period-menu]').length, 4, 'every period renders a ••• menu trigger');
         assert.equal(card.querySelectorAll('[data-period-edit], [data-period-delete]').length, 0, 'no inline edit / delete buttons');
-        assert.equal(card.querySelectorAll('.am-product-timeline__gap-badge').length, 1, 'the gap is rendered as a badge');
         void before;
     }
 
@@ -586,7 +605,7 @@ const domainFingerprint = state => JSON.stringify([
         root.remove();
     }
 
-    // ---------- U-5：补录 sheet——一期必须整体落在同一段空档里 ----------
+    // ---------- U-5：空档内补录——sheet 作用域限定在这段空档，默认 = 紧挨后一期之前的那一期 ----------
     {
         const startA = dateKeyOffset(-400), endA = dateKeyOffset(-371);
         const startB = dateKeyOffset(-370), endB = dateKeyOffset(-340);
@@ -602,36 +621,66 @@ const domainFingerprint = state => JSON.stringify([
             period(PERIOD_A_ID, startA, endA, PAY_A_ID), period(PERIOD_B_ID, startB, endB, PAY_B_ID),
             period(PERIOD_C_ID, startC, endC, PAY_C_ID), period(PERIOD_D_ID, startD, endD, PAY_D_ID),
         ];
-        const { plugin } = createHarness([asset]);
+        const { plugin, state } = createHarness([asset]);
         await plugin.storage.mutateFormalV2AssetDomain(() => ({ change: { financialEvents: payments, subscriptionPeriods: periods } }));
         plugin._financialEvents = payments.slice();
         plugin._subscriptionPeriods = periods.slice();
         plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
         plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
         plugin._formalDomainStateSnapshot.assets = [asset];
+        const gapFloor = dateKeyOffset(-308), gapCeiling = dateKeyOffset(-271);
 
-        const mask = plugin.openSubscriptionBackfillSheet(SUB_ID);
+        // 时间轴上的空档徽标 → 以「这段空档」为作用域打开补录 sheet。
+        const mask = plugin.openSubscriptionBackfillSheet(SUB_ID, null, { earlierId: PERIOD_C_ID, laterId: PERIOD_D_ID });
         const form = mask.querySelector('form[data-backfill-form]');
         const startInput = form.querySelector('input[name="startDate"]');
         const endInput = form.querySelector('input[name="endDate"]');
+        const startCell = form.querySelector('[data-am-datepicker="startDate"]');
         const endCell = form.querySelector('[data-am-datepicker="endDate"]');
+        const cycleInput = form.querySelector('input[name="cycle"]');
         const pick = (input, value) => { input.value = value; input.dispatchEvent(new global.window.Event('change', { bubbles: true })); };
 
-        // 默认：最早一期之前的那一期 → 结束日上限 = A 开始日的前一天。
-        assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-401), 'default window is capped by the earliest period');
+        // 资产当前是年付：往前推一年放不进空档 → 钳制为整段空档。
+        assert.equal(startInput.value, gapFloor, 'a default longer than the gap is clamped to the gap floor');
+        assert.equal(endInput.value, gapCeiling, 'the end is clamped to the gap ceiling');
+        // 两个选择器都只能落在空档内。
+        assert.equal(startCell.getAttribute('data-am-min'), gapFloor, 'start date cannot leave the gap (floor)');
+        assert.equal(startCell.getAttribute('data-am-max'), gapCeiling, 'start date cannot leave the gap (ceiling)');
+        assert.equal(endCell.getAttribute('data-am-min'), gapFloor, 'end date cannot precede the gap floor');
+        assert.equal(endCell.getAttribute('data-am-max'), gapCeiling, 'end date cannot exceed the gap ceiling');
+        assert.match(form.querySelector('.am-product-hint').textContent, new RegExp(gapFloor + ' ~ ' + gapCeiling),
+            'the hint states the gap bounds');
 
-        // 把开始日选进 C 与 D 之间的空档 → 结束日自动推算并钳制到 D 开始日的前一天，上限同步收紧。
-        pick(startInput, dateKeyOffset(-305));
-        assert.equal(endInput.value, dateKeyOffset(-271), 'end date is clamped to the next period start - 1');
-        assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-271), 'end picker cannot cross into the next period');
-        assert.equal(endCell.getAttribute('data-am-min'), dateKeyOffset(-305), 'end picker cannot precede the start date');
-        const trigger = form.querySelector('[data-am-datepicker="endDate"] [data-am-date-trigger]');
-        assert.equal(trigger.textContent, dateKeyOffset(-271), 'the end date trigger reflects the clamped value');
+        // 换成月付（没动过日期）→ 默认变成紧挨 D 之前的那一个月。
+        cycleInput.value = 'monthly';
+        pick(cycleInput, 'monthly');
+        const monthBeforeD = subtractBillingCycle(startD, 'monthly');
+        assert.equal(startInput.value, monthBeforeD, 'default start = one cycle before the following period');
+        assert.equal(endInput.value, gapCeiling, 'default end = the day before the following period');
+        assert.equal(endCell.getAttribute('data-am-min'), monthBeforeD, 'end picker floor follows the start date');
 
-        // 手动把结束日改到空档内另一天 → 上限不变、下界跟随开始日。
-        pick(endInput, dateKeyOffset(-280));
-        assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-271), 'manual end date keeps the window ceiling');
+        // 在空档里往前调开始日：一整月放得下 → 按周期推算；放不下（跨过后一期）→ 钳制在后一期开始日的前一天。
+        pick(startInput, dateKeyOffset(-300));
+        assert.equal(endInput.value, getSubscriptionPeriodEnd(dateKeyOffset(-300), 'monthly'), 'a full monthly period from the new start is kept');
+        assert.ok(endInput.value <= gapCeiling, 'the end stays inside the gap');
+        pick(startInput, dateKeyOffset(-280));
+        assert.equal(endInput.value, gapCeiling, 'the end is clamped to the gap ceiling when the period would cross it');
+        // 手动改结束日 → 保留；再把开始日调到它之后 → 回到自动推算（不会出现结束早于开始）。
+        pick(endInput, dateKeyOffset(-275));
+        assert.equal(endInput.value, dateKeyOffset(-275), 'a manual end date inside the gap is kept');
+        pick(startInput, dateKeyOffset(-272));
+        assert.ok(endInput.value >= dateKeyOffset(-272), 'the end is never earlier than the start after moving the start');
+        assert.equal(endCell.getAttribute('data-am-min'), dateKeyOffset(-272), 'end picker floor follows the new start');
         mask.remove();
+
+        // 真正补进空档：引擎接受，时间轴上该空档消失。
+        await plugin.backfillSubscriptionPeriod(SUB_ID, { startDate: gapFloor, endDate: gapCeiling, amountMinor: 1234 });
+        const gaps = plugin._subscriptionPeriods.filter(r => r.assetId === SUB_ID && !r.voidedAt);
+        const covered = gaps.slice().sort((l, r) => l.startDate.localeCompare(r.startDate));
+        for (let i = 1; i < covered.length; i++) {
+            assert.ok(addDays(covered[i - 1].endDate, 1) === covered[i].startDate, 'periods are contiguous after filling the gap: ' + covered[i].id);
+        }
+        assert.equal(state['financialEvents.json'].events.filter(e => e.amountMinor === 1234 && !e.voidedAt).length, 1, 'the gap payment is recorded');
     }
 
     // ---------- U-6：编辑周期 sheet——开始 / 结束互为约束 ----------
@@ -671,8 +720,7 @@ const domainFingerprint = state => JSON.stringify([
         const { plugin, state } = await harnessWithFixture(fixture);
         const calls = [];
         plugin.showToast = message => calls.push('toast ' + message);
-        plugin.closeProductCard = () => calls.push('close-card');
-        plugin.openFormalProductCard = id => calls.push('open-card ' + id);
+        plugin._reopenProductCardKeepingScroll = id => calls.push('reopen ' + id);
         let confirmOptions = null;
         plugin._openScopedConfirm = (_host, options) => { confirmOptions = options; };
 
@@ -693,7 +741,45 @@ const domainFingerprint = state => JSON.stringify([
         await confirmOptions.onConfirm();
         assert.deepEqual(activePeriods(state).map(r => r.id), [PERIOD_A_ID], 'confirming deletes the chosen period');
         assert.ok(state['financialEvents.json'].events.find(e => e.id === PAY_B_ID).voidedAt, 'its payment is voided');
-        assert.deepEqual(calls, ['toast ✓ 订阅周期已删除', 'close-card', 'open-card ' + SUB_ID], 'success toast then the card is reopened');
+        assert.deepEqual(calls, ['toast ✓ 订阅周期已删除', 'reopen ' + SUB_ID], 'success toast then the card is reopened in place');
+    }
+
+    // ---------- U-8：入口接线（静态源码断言——linkedom 不注册 element.onclick，无法真实点击） ----------
+    {
+        assert.match(source, /node\.querySelectorAll\('\[data-period-add\]'\)\.forEach\(button => \{[\s\S]{0,500}?openSubscriptionBackfillSheet\(asset\.id, host, \{ earlierId: pair\[0\] \|\| '', laterId: pair\[1\] \|\| '' \}\)/,
+            'timeline entries open the backfill sheet scoped to their own uncovered stretch');
+        assert.match(source, /workflow\('\[data-trailing-renew\]', \(\) => this\.openRenewSheet\(asset\.id, host\)\);/,
+            'the trailing stretch opens the renew sheet (its period may end after today)');
+    }
+
+    // ---------- U-9：连续补录——重开详情卡保留滚动位置 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin } = await harnessWithFixture(fixture);
+        await plugin.openFormalProductCard(SUB_ID);
+        const host = plugin._productCardHost;
+        const bodyBefore = host.querySelector('.am-product-card__body');
+        assert.ok(bodyBefore, 'product card body exists');
+        let stored = 320;                       // linkedom 没有布局，用存取器模拟滚动位置
+        Object.defineProperty(bodyBefore, 'scrollTop', { get: () => stored, set: value => { stored = value; }, configurable: true });
+        await plugin._reopenProductCardKeepingScroll(SUB_ID, host);
+        const bodyAfter = host.querySelector('.am-product-card__body');
+        assert.ok(bodyAfter && bodyAfter !== bodyBefore, 'the card was rebuilt');
+        assert.equal(bodyAfter.scrollTop, 320, 'the scroll position survives the reopen');
+    }
+
+    // ---------- U-10：友好报错映射 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin } = await harnessWithFixture(fixture);
+        const map = message => plugin._friendlyPeriodError(new Error(message), 'fallback');
+        assert.equal(map('subscription period overlaps an existing billing period: records[9] overlaps records[3] for assetId x'),
+            '订阅周期不能与已有周期重叠', 'raw overlap details are replaced by a localized message');
+        assert.equal(map('invalid subscription payment amount'), '请填写这一期的金额（需大于 0）');
+        assert.equal(map('a backfilled subscription period must end on or before today'), '结束日期不能晚于今天');
+        assert.equal(map('subscription period end date must not be before its start date'), '结束日期不能早于开始日期');
+        assert.equal(map('something unexpected'), 'something unexpected', 'unknown errors pass through for diagnosis');
+        assert.equal(plugin._friendlyPeriodError(null, 'fallback'), 'fallback');
     }
 
     console.log('[v300-subscription-backfill] passed');
