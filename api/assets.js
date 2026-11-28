@@ -1329,6 +1329,24 @@ function addBillingCycle(startDate, cycle) {
     return new Date(Date.UTC(year, month, Math.min(day, lastDay))).toISOString().slice(0, 10);
 }
 
+/**
+ * v3.0.0：addBillingCycle 的逆运算——同一账期周期往前推一个周期（月末同样钳制）。
+ * 用途：补录历史订阅的默认值 = 最早一期之前的那一期。
+ * 月末钳制只会让结果更早、不会更晚：subtractBillingCycle(d) 的日 ≤ d 的日，
+ * 故 getSubscriptionPeriodEnd(subtractBillingCycle(d, c), c) ≤ d - 1 天，
+ * 默认值永远不会与最早一期重叠。
+ */
+function subtractBillingCycle(startDate, cycle) {
+    const parsed = parseISODate(startDate);
+    if (!parsed) return null;
+    const months = cycle === 'yearly' ? 12 : (cycle === 'halfYearly' ? 6 : (cycle === 'quarterly' ? 3 : 1));
+    const year = parsed.getUTCFullYear();
+    const month = parsed.getUTCMonth() - months;
+    const day = parsed.getUTCDate();
+    const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(year, month, Math.min(day, lastDay))).toISOString().slice(0, 10);
+}
+
 /** A billing period includes both endpoints: [startDate, endDate]. */
 function getSubscriptionPeriodEnd(startDate, cycle) {
     const nextStart = addBillingCycle(startDate, cycle);
@@ -1563,6 +1581,7 @@ module.exports = {
     addBusinessDays: addBusinessDays,
     addBillingCycle: addBillingCycle,
     getSubscriptionPeriodEnd: getSubscriptionPeriodEnd,
+    subtractBillingCycle: subtractBillingCycle,
     getFormalNextImportantDate: getFormalNextImportantDate,
     normalizeFormalTagIds: normalizeFormalTagIds,
     normalizeFormalCategoryId: normalizeFormalCategoryId,

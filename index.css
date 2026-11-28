@@ -3426,6 +3426,11 @@
 .am-datepicker__cell.is-today { font-weight: 700; color: var(--am-blue); }
 .am-datepicker__cell.is-selected { background: var(--am-blue); color: #fff; font-weight: 600; }
 .am-datepicker__cell.is-selected:hover { background: var(--am-blue-deep); }
+/* v3.0.0：可选范围（data-am-min / data-am-max）——范围外日期 / 年份 / 越界翻页 / 越界快捷置灰不可点。 */
+.am-datepicker__cell.is-disabled,
+.am-datepicker__year.is-disabled { opacity: 0.32; cursor: not-allowed; pointer-events: none; }
+.am-datepicker__nav:disabled { opacity: 0.32; cursor: not-allowed; pointer-events: none; }
+.am-datepicker__shortcut:disabled { opacity: 0.32; cursor: not-allowed; pointer-events: none; }
 .am-datepicker__shortcuts { display: flex; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--b3-border-color); }
 .am-datepicker__shortcut {
     flex: 1; min-height: 30px; border: 1px solid color-mix(in srgb, var(--am-blue) 30%, transparent);
@@ -13598,24 +13603,31 @@
 .am-product-timeline__action--danger:hover { background: rgba(214, 69, 69, 0.10); color: #d64545; border-color: rgba(214, 69, 69, 0.45); }
 [data-theme-mode="dark"] .am-product-timeline__action--danger:hover, .b3-theme-dark .am-product-timeline__action--danger:hover { background: rgba(255, 138, 138, 0.12); color: #ff9a9a; border-color: rgba(255, 154, 154, 0.45); }
 
-/* v3.0.0：订阅历程区标题行——常驻「添加历史记录」入口（补录中断前 / 更早的订阅周期）。
-   胶囊按钮沿用「笔记关联 · 复制块引用」的视觉语言，字号 / 高度更紧凑以贴合时间轴。 */
-.am-subscription-history__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-.am-subscription-history__header .am-product-section__title { min-width: 0; margin: 0; }
-.am-subscription-history__add {
-    flex: 0 0 auto;
-    min-height: 32px;
-    padding: 0 12px;
-    border: 1px solid var(--b3-border-color);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--b3-theme-on-background);
-    font-size: var(--am-fs-meta, 12px);
-    line-height: 1.2;
-    white-space: nowrap;
-    cursor: pointer;
+/* v3.0.0：订阅历程时间轴——空档标注「停用 N 天」+ 底部「添加历史记录」小按钮。
+   历史记录加在更早（更靠下）的位置，入口放在时间轴末尾并右对齐，与逐期操作同列。 */
+.am-product-timeline__gap {
+    position: relative;
+    margin: -8px 0 6px 19px; /* 左缩进对齐时间轴正文列（圆点 9px + 间距 10px） */
+    font-size: 11px;
+    color: var(--b3-text-color-secondary);
 }
-.am-subscription-history__add:hover { border-color: var(--b3-theme-primary); color: var(--b3-theme-primary); background: var(--b3-list-hover); }
+/* 空档处时间轴竖线改虚线：视觉上「断开」。 */
+.am-product-timeline__gap::before {
+    content: '';
+    position: absolute;
+    left: -15px;
+    top: 0;
+    bottom: 0;
+    border-left: 1px dashed var(--b3-border-color);
+}
+.am-product-timeline__add { display: flex; justify-content: flex-end; margin-top: 10px; }
+.am-product-timeline__add-btn {
+    border-style: dashed;
+    color: var(--b3-theme-primary, #3575f3);
+    border-color: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 40%, transparent);
+}
+/* v3.0.0：编辑周期 sheet——锁定日期行的标注（与上一期 / 下一期相连，不可调整）。 */
+.am-period-lock { margin-left: 8px; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: var(--b3-text-color-secondary); background: var(--b3-theme-surface-lighter, var(--b3-theme-background)); }
 
 /* ---------- Stage 4: prepaid detail card + quick-action sheet ---------- */
 .am-product-timeline__amount--in { color: #4f9e2b; font-weight: 600; }

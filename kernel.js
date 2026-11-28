@@ -2200,6 +2200,16 @@ function addBillingCycle(startDate, cycle) {
     const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     return new Date(Date.UTC(year, month, Math.min(day, lastDay))).toISOString().slice(0, 10);
 }
+function subtractBillingCycle(startDate, cycle) {
+    const parsed = parseISODate(startDate);
+    if (!parsed) return null;
+    const months = cycle === 'yearly' ? 12 : (cycle === 'halfYearly' ? 6 : (cycle === 'quarterly' ? 3 : 1));
+    const year = parsed.getUTCFullYear();
+    const month = parsed.getUTCMonth() - months;
+    const day = parsed.getUTCDate();
+    const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(year, month, Math.min(day, lastDay))).toISOString().slice(0, 10);
+}
 function getSubscriptionPeriodEnd(startDate, cycle) {
     const nextStart = addBillingCycle(startDate, cycle);
     return nextStart ? addBusinessDays(nextStart, -1) : null;
@@ -2381,6 +2391,7 @@ function computeStats(assets, financialEvents, subscriptionPeriods) {
     addBusinessDays: addBusinessDays,
     addBillingCycle: addBillingCycle,
     getSubscriptionPeriodEnd: getSubscriptionPeriodEnd,
+    subtractBillingCycle: subtractBillingCycle,
     getFormalNextImportantDate: getFormalNextImportantDate,
     normalizeFormalTagIds: normalizeFormalTagIds,
     normalizeFormalCategoryId: normalizeFormalCategoryId,

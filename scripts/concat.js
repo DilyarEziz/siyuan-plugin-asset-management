@@ -201,6 +201,7 @@ function getDestructureBlock() {
         '    validateFinancialReplacementChain,',
         '    addBusinessDays,',
         '    getSubscriptionPeriodEnd,',
+        '    subtractBillingCycle,',
         '    FINANCIAL_DIRECTION,',
         '    FINANCIAL_EVENT_TYPE,',
         '    LIFECYCLE_EVENT_TYPE,',

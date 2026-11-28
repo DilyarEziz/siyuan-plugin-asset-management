@@ -21,7 +21,8 @@
 
 **订阅历程可补录、可修改**
 
-- 新增：订阅历程支持补录历史订阅——订阅中断前或更早的订阅，现在可以把时间和金额记下来。产品卡「订阅历程」区新增常驻「添加历史记录」入口（任何订阅状态都可用，不再只在临期 / 过期时才有续订入口）：填开始日期、结束日期、金额即可，计费周期仅用于推算默认结束日。结束日期不能晚于今天（续订仍走原续订入口），不会改动当前计费计划、自动续费与订阅开始日期。
+- 新增：订阅历程支持补录历史订阅——订阅中断前或更早的订阅，现在可以把时间和金额记下来。时间轴底部的「添加历史记录」入口任何订阅状态都可用（不再只在临期 / 过期时才有续订入口）：默认预填最早一期之前的那一期（按计费周期往前推）与最早一期的金额，核对日期金额后保存即可。结束日期不能晚于今天（续订仍走原续订入口），不会改动当前计费计划、自动续费与订阅开始日期。
+- 体验：周期日期按「边界」管理，冲突在界面上不可能发生——与相邻周期相连的一侧锁定并标注原因；一侧有空档时只能在空档范围内调整（日期选择器自动置灰范围外的日期）；最早一期的开始、最晚一期的结束总是可调；金额任何一期都可改。相邻周期之间的空档在时间轴上标注「停用 N 天」，中断一目了然。校验失败提示友好文案，不再出现原始记录下标。
 - 数据一致：补录的金额记为订阅付款流水，报表与累计支出如实反映历史花费；同资产周期允许空档、不允许重叠，保存时自动校验。
 - 完善：历程管理补全——任意一期订阅周期都可以删除（保留至少一期）与修改金额（此前只能删 / 改最新一期），编辑周期时日期与金额一次保存。所有改动走审计留痕（void-and-replace），记入操作日志与生命周期事件。
 
@@ -394,7 +395,8 @@
 
 **Subscription history can be backfilled and edited**
 
-- New: backfill past subscriptions — subscriptions that were interrupted or started earlier can now be recorded with their dates and amounts. The "Subscription history" section of the product card gains an always-available "Add past period" entry (previously the renew entry only showed up near expiry or after expiry): enter the start date, end date and amount; the billing cycle only pre-computes the default end date. The end date cannot be later than today (renewals keep using the renew entry), and the current billing plan, auto-renew and subscription start date are never changed.
+- New: backfill past subscriptions — subscriptions that were interrupted or started earlier can now be recorded with their dates and amounts. The "Add past period" entry at the bottom of the subscription timeline is always available (previously the renew entry only showed up near expiry or after expiry): it pre-fills the period right before the earliest known one (one billing cycle back) together with the earliest payment amount, so you usually just confirm. The end date cannot be later than today (renewals keep using the renew entry), and the current billing plan, auto-renew and subscription start date are never changed.
+- Experience: period dates are managed as boundaries, so conflicts cannot happen in the UI — a side connected to an adjacent period is locked with the reason shown; a side next to a gap can only move within the gap (the date picker greys out out-of-range days); the earliest period's start and the latest period's end are always adjustable; the amount is editable on every period. Gaps between periods are labelled "Inactive for N days" on the timeline. Validation failures show friendly messages instead of raw record indexes.
 - Data consistency: backfilled amounts are recorded as subscription payments, so reports and cumulative spend reflect the historical cost; periods of the same asset may have gaps but never overlap — validated on save.
 - Improved: history management — any period can now be deleted (at least one must remain) and have its amount corrected (previously only the latest period could), and editing a period saves dates and amount together. Every change is audited (void-and-replace) in the operation log and lifecycle events.
 
