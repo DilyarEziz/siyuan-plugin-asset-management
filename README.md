@@ -27,7 +27,7 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 - Backfillable subscription history: interrupted or earlier subscriptions can now be recorded with their dates and amounts — the "Inactive for N days · Backfill" badge in each gap backfills right there, and "Add past period" at the bottom of the timeline adds an earlier one, pre-filling the period right before the following one; a backfilled period cannot end after today, and the current billing plan and start date stay unchanged.
 - When nothing is recorded between the latest period and today, a "Inactive / pending for N days · Renew" row at the top of the timeline renews straight away.
 - Boundary-managed period dates: a side connected to an adjacent period is locked, a side next to a gap can only move within the gap (unpickable dates are greyed out), and the earliest start / latest end are always adjustable; gaps are labelled with a dashed "Inactive for N days" pill and each period's actions live in a "•••" menu.
-- Complete history management: any period can be deleted (at least one must remain) and have its amount corrected, and editing a period saves dates and amount together, all audit-logged.
+- Complete history management: any period can be deleted (at least one must remain) and have its amount corrected, and editing a period saves dates and amount together, all audit-logged; the product card refreshes in place after saving, without flashing.
 
 ### v2.7.0
 

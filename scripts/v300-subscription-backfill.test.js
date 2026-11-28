@@ -35,6 +35,9 @@
  *     U-8 入口接线（空档 / 底部节点 → 限定作用域的补录；顶部未覆盖段 → 续订）
  *     U-9 连续补录：重开详情卡保留滚动位置
  *     U-10 友好报错映射
+ *     U-11 保存后详情卡原位换新（同任务替换、无入场动画、笔记关联区保留、回退路径）
+ *     U-12 dock 宿主：卡片被 renderDock 清掉后，靠提交前快照原位换新（滚动位置 / 笔记关联区 / 无动画）
+ *     U-13 从详情卡续订：保存后卡片原位刷新（不再消失）
  *
  * 走 production 路径：*_commitAssetAuditMutation -> storage.mutateFormalAssetDomain
  * （含 assertFormalDomainSnapshot 严格校验）。
@@ -780,6 +783,124 @@ const domainFingerprint = state => JSON.stringify([
         assert.equal(map('subscription period end date must not be before its start date'), '结束日期不能早于开始日期');
         assert.equal(map('something unexpected'), 'something unexpected', 'unknown errors pass through for diagnosis');
         assert.equal(plugin._friendlyPeriodError(null, 'fallback'), 'fallback');
+    }
+
+    // ---------- U-11：保存后详情卡原位换新（不闪一下） ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin } = await harnessWithFixture(fixture);
+        await plugin.openFormalProductCard(SUB_ID);
+        const host = plugin._productCardHost;
+        const maskBefore = host.querySelector(':scope > .am-product-card-mask');
+        assert.ok(maskBefore, 'product card is open');
+        const relatedBefore = maskBefore.querySelector('.am-related-notes');
+        assert.ok(relatedBefore, 'the related-notes section is mounted on first open');
+        assert.equal(maskBefore.classList.contains('am-product-card-mask--noanim'), false,
+            'a normal open keeps its entry animation');
+
+        // 补录后原位换新
+        await plugin.backfillSubscriptionPeriod(SUB_ID, { startDate: dateKeyOffset(-300), endDate: dateKeyOffset(-200), amountMinor: 7700 });
+        await plugin._reopenProductCardKeepingScroll(SUB_ID, host);
+        const maskAfter = host.querySelector(':scope > .am-product-card-mask');
+        assert.ok(maskAfter && maskAfter !== maskBefore, 'the card node is replaced with a fresh one');
+        assert.equal(maskBefore.isConnected, false, 'the old card node is detached');
+        assert.equal(host.querySelectorAll(':scope > .am-product-card-mask').length, 1, 'exactly one card is open');
+        assert.ok(maskAfter.classList.contains('am-product-card-mask--noanim'),
+            'the replaced card does not replay the entry animation');
+        assert.equal(maskAfter.querySelector('.am-related-notes'), relatedBefore,
+            'the already rendered related-notes section is carried over (no loading flash)');
+        assert.equal(maskAfter.querySelectorAll('.am-related-notes__loading').length, 0, 'no loading placeholder reappears');
+        assert.equal(plugin._productCardHost, host, 'the product card host is still tracked');
+        assert.match(maskAfter.innerHTML, new RegExp(dateKeyOffset(-300)), 'the refreshed card shows the backfilled period');
+
+        // 普通打开不受影响：保留入场动画，笔记关联区重新挂载
+        await plugin.openFormalProductCard(SUB_ID, host);
+        const maskPlain = host.querySelector(':scope > .am-product-card-mask');
+        assert.equal(maskPlain.classList.contains('am-product-card-mask--noanim'), false, 'a plain open keeps its entry animation');
+        assert.notEqual(maskPlain.querySelector('.am-related-notes'), relatedBefore, 'a plain open remounts the related-notes section');
+
+        // 就地模式但当前开的是别的资产 → 退化为普通重开
+        const OTHER_ID = 'e2100000-0000-4000-8000-000000000009';
+        const other = newFormalV2Asset({
+            id: OTHER_ID, kind: 'physical', name: 'Other', status: 'active', currency: 'CNY',
+            acquiredOn: dateKeyOffset(-10), statusChangedOn: dateKeyOffset(-10), tagIds: [], cover: { kind: 'none' }, notes: '',
+            createdAt: NOW, updatedAt: NOW, details: { warrantyEndsOn: null, costGoal: null },
+        });
+        plugin.assets = [fixture.asset, other];
+        await plugin.openFormalProductCard(OTHER_ID, host);
+        await plugin.openFormalProductCard(SUB_ID, host, { inPlace: true });
+        const masks = host.querySelectorAll(':scope > .am-product-card-mask');
+        assert.equal(masks.length, 1, 'the other asset card is closed');
+        assert.ok(masks[0].querySelector('[data-product-id="' + SUB_ID + '"]'), 'the requested card is open');
+        assert.equal(masks[0].classList.contains('am-product-card-mask--noanim'), false,
+            'falls back to a normal open when the open card is another asset');
+    }
+
+    // ---------- U-12：dock 宿主——保存末尾 renderDock 会清掉卡片，靠提交前快照原位换新 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin } = await harnessWithFixture(fixture);
+        await plugin.openFormalProductCard(SUB_ID);
+        const host = plugin._productCardHost;
+        const maskBefore = host.querySelector(':scope > .am-product-card-mask');
+        const relatedBefore = maskBefore.querySelector('.am-related-notes');
+        let stored = 480;
+        Object.defineProperty(maskBefore.querySelector('.am-product-card__body'), 'scrollTop',
+            { get: () => stored, set: value => { stored = value; }, configurable: true });
+
+        // 提交前快照 → 域方法保存 → renderDock 重置宿主（卡片连同 sheet 一起被清掉）→ 提交后原位换新。
+        assert.ok(plugin._captureProductCardForRefresh(SUB_ID, host), 'the open card is captured before the mutation');
+        await plugin.backfillSubscriptionPeriod(SUB_ID, { startDate: dateKeyOffset(-300), endDate: dateKeyOffset(-200), amountMinor: 7700 });
+        maskBefore.remove();                                     // 模拟 this.dockElement.innerHTML = ...
+        assert.equal(host.querySelector('.am-product-card-mask'), null, 'the card is gone after the dock re-render');
+        stored = 0;                                               // 旧节点已不在 DOM，读不到滚动位置
+        await plugin._reopenProductCardKeepingScroll(SUB_ID, host);
+        const maskAfter = host.querySelector(':scope > .am-product-card-mask');
+        assert.ok(maskAfter, 'the card is back');
+        assert.equal(host.querySelectorAll(':scope > .am-product-card-mask').length, 1, 'exactly one card is open');
+        assert.ok(maskAfter.classList.contains('am-product-card-mask--noanim'),
+            'the restored card does not replay the entry animation (this was the visible flash)');
+        assert.equal(maskAfter.querySelector('.am-product-card__body').scrollTop, 480, 'the scroll position comes from the pre-submit snapshot');
+        assert.equal(maskAfter.querySelector('.am-related-notes'), relatedBefore,
+            'the related-notes section node is carried over from the snapshot');
+        assert.equal(maskAfter.querySelectorAll('.am-related-notes__loading').length, 0, 'no loading flash');
+        assert.match(maskAfter.innerHTML, new RegExp(dateKeyOffset(-300)), 'the refreshed card shows the backfilled period');
+        assert.equal(plugin._productCardRefreshState, null, 'the snapshot is consumed');
+
+        // 没开详情卡时：快照为空，不影响任何流程。
+        plugin.closeProductCard();
+        assert.equal(plugin._captureProductCardForRefresh(SUB_ID, host), null, 'no open card → nothing to capture');
+    }
+
+    // ---------- U-13：从详情卡续订——保存后卡片原位刷新（此前卡片被清掉且不重开，直接消失） ----------
+    {
+        // 仅当期一期（未提前续订）：续订默认起始日 = 当期结束日 + 1，不会与既有周期重叠。
+        const fixture = twoPeriodFixture();
+        const { plugin } = createHarness([fixture.asset]);
+        await plugin.storage.mutateFormalV2AssetDomain(() => ({ change: { financialEvents: [fixture.payA], subscriptionPeriods: [fixture.periodA] } }));
+        plugin._financialEvents = [fixture.payA];
+        plugin._subscriptionPeriods = [fixture.periodA];
+        plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
+        plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
+        plugin._formalDomainStateSnapshot.assets = [fixture.asset];
+        await plugin.openFormalProductCard(SUB_ID);
+        const host = plugin._productCardHost;
+        const relatedBefore = host.querySelector('.am-related-notes');
+        plugin._validateFormBeforeSave = () => true;              // :invalid 伪类选择器 linkedom 编译不了
+        const mask = plugin.openRenewSheet(SUB_ID, host);
+        const form = mask.querySelector('form[data-renew-form]');
+        const elements = new Proxy({}, { get: (_t, name) => form.querySelector(`[name="${String(name)}"]`) || undefined });
+        Object.defineProperty(form, 'elements', { value: elements, configurable: true });
+        await form.onsubmit({ preventDefault() {} });
+        assert.equal(mask.isConnected, false, 'the renew sheet closes after saving');
+        const card = host.querySelector(':scope > .am-product-card-mask');
+        assert.ok(card, 'the product card is still open after renewing from it');
+        assert.ok(card.classList.contains('am-product-card-mask--noanim'), 'refreshed in place without the entry animation');
+        assert.equal(card.querySelector('.am-related-notes'), relatedBefore, 'related-notes section carried over');
+        const latest = plugin._subscriptionPeriods.filter(r => r.assetId === SUB_ID && !r.voidedAt)
+            .sort((l, r) => l.startDate.localeCompare(r.startDate)).pop();
+        assert.ok(card.innerHTML.indexOf(latest.endDate) >= 0, 'the refreshed card shows the renewed expiry date');
+        assert.ok(form.elements.cycle, 'sanity: the form controls were readable');
     }
 
     console.log('[v300-subscription-backfill] passed');

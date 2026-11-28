@@ -28,6 +28,7 @@
 - 修复：编辑过的周期无法删除（提示 paymentEventId references no compatible financial event）——删除会作废该期付款，而编辑留下的作废前身记录仍引用这笔付款，触发了过严的存储校验（v2.6.8 起的潜在缺陷，放开任意期删除后暴露）。现在已作废的周期记录可引用已作废的付款。
 - 数据一致：补录的金额记为订阅付款流水，报表与累计支出如实反映历史花费；同资产周期允许空档、不允许重叠，保存时自动校验。
 - 完善：历程管理补全——任意一期订阅周期都可以删除（保留至少一期）与修改金额（此前只能删 / 改最新一期），编辑周期时日期与金额一次保存。所有改动走审计留痕（void-and-replace），记入操作日志与生命周期事件。
+- 体验：订阅历程里补录 / 编辑 / 删除 / 续订保存后，详情卡原位换新，不再闪一下。此前保存会重建面板内容把卡片清掉，再带着入场动画重开，卡内「笔记关联」区还会先闪一下「正在查找」；现在保留滚动位置与已渲染的笔记关联区。从详情卡发起的续订，保存后卡片也保持打开（此前会直接消失）。
 
 ### v2.7.0
 
@@ -405,6 +406,7 @@
 - Fixed: an edited period could not be deleted ("paymentEventId references no compatible financial event") — deleting voids the period's payment while the voided predecessor left by the edit still references it, which tripped an over-strict storage check (a latent defect since v2.6.8, exposed once any period became deletable). Voided period records may now reference a voided payment.
 - Data consistency: backfilled amounts are recorded as subscription payments, so reports and cumulative spend reflect the historical cost; periods of the same asset may have gaps but never overlap — validated on save.
 - Improved: history management — any period can now be deleted (at least one must remain) and have its amount corrected (previously only the latest period could), and editing a period saves dates and amount together. Every change is audited (void-and-replace) in the operation log and lifecycle events.
+- Polish: after saving a backfill, an edit, a deletion or a renewal from the subscription timeline, the product card refreshes in place instead of flashing. Saving used to rebuild the panel content (wiping the card) and reopen it with its entry animation while the "Related notes" section briefly showed its loading state; the scroll position and the already rendered related-notes section are now kept. A renewal started from the product card now leaves the card open (it used to disappear).
 
 ### v2.7.0
 

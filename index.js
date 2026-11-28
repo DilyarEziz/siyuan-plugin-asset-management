@@ -20197,7 +20197,14 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         return dialog;
     }
 
-    async openFormalProductCard(id, preferredHost) {
+    /**
+     * 打开正式资产详情卡。options.inPlace（v3.0.0）：当前打开的正是同一资产的卡片时原位换新——
+     * 同一同步任务内用新节点替换旧节点（没有空帧）、禁用入场动画、带上原滚动位置、并把已渲染的
+     * 「笔记关联」区原样搬入（否则每次重开都会闪一下「正在查找相关笔记...」）。用于订阅历程
+     * 补录 / 编辑 / 删除后的刷新；条件不满足（没开卡或开的是别的资产）时退化为普通重开。
+     */
+    async openFormalProductCard(id, preferredHost, options) {
+        const inPlace = !!(options && options.inPlace);
         let asset = (this.assets || []).find(item => item && item.id === id);
         if (!asset || !asset.kind || FORMAL_ASSET_KINDS.indexOf(asset.kind) < 0) return;
         // 种草历程与价格趋势都依赖 wishlistEvents sidecar。缓存冷态时先 hydrate，
@@ -20221,10 +20228,31 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             }
             return;
         }
-this.closeProductCard();
         // v1.3 阶段3/4 返修（Reviewer #3）：host 解析顺序加入 _pluginOverlayRoot 作为 body 后备。
         const host = preferredHost || this.dockElement || this._modalContainer || this._pluginOverlayRoot || document.body;
         if (!host) return;
+        // v3.0.0 就地换新：仅当当前打开的正是同一资产的卡片时启用；旧卡上的「笔记关联」区先取下来
+        // （内容已是渲染结果，随新卡挂回，不重新走 loading），其余情况按普通重开处理。
+        //   ① 旧卡还在（如 modal 宿主）→ 同一任务内用新节点替换旧节点；
+        //   ② 旧卡已被域方法末尾的 renderDock / refreshModal 连同宿主内容一起清掉（dock 宿主）→
+        //      用提交前 _captureProductCardForRefresh 留下的快照（滚动位置 + 笔记关联区节点）重开并禁用动画。
+        let liveMask = null;
+        let savedState = null;
+        if (inPlace) {
+            const openHost = this._productCardHost;
+            const openMask = openHost && openHost.querySelector ? openHost.querySelector(':scope > .am-product-card-mask') : null;
+            if (openMask && openMask.parentNode === host && openMask.querySelector('[data-product-id="' + id + '"]')) liveMask = openMask;
+            if (liveMask) {
+                const liveBody = liveMask.querySelector('.am-product-card__body');
+                savedState = { scrollTop: liveBody ? (Number(liveBody.scrollTop) || 0) : 0, related: liveMask.querySelector('.am-related-notes') };
+                if (savedState.related) savedState.related.remove();
+            } else {
+                const saved = this._productCardRefreshState;
+                if (saved && saved.id === id && saved.host === host) savedState = saved;
+            }
+            this._productCardRefreshState = null;
+        }
+        if (!liveMask) this.closeProductCard();
         const text = value => escapeHtml(value == null || value === '' ? '—' : String(value));
         const row = (label, value) => `<div class="am-product-detail-row"><span>${escapeHtml(label)}</span><strong>${value}</strong></div>`;
         const status = STATUS_MAP[asset.status] || STATUS_MAP.active;
@@ -20277,6 +20305,8 @@ const subscriptionAutoRenewChecked = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SU
         // v2.4.2 hotfix 5：心跳 record/undo 的就地刷新若落到整卡重开分支，挂 --noanim
         // 禁用入场动画，避免「闪一下」。标志一次性消费。
         if (this._productCardNoAnim) { node.classList.add('am-product-card-mask--noanim'); this._productCardNoAnim = false; }
+        // v3.0.0：就地换新同样禁用入场动画（否则换新瞬间会淡入一次）。
+        if (inPlace && savedState) node.classList.add('am-product-card-mask--noanim');
         node.innerHTML = asset.kind === FORMAL_ASSET_KIND.PHYSICAL ? this._renderPhysicalProductCardInner(asset, vm, status, text, row, tagsHtml) : (asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION || asset.kind === FORMAL_ASSET_KIND.VIRTUAL_PERPETUAL) ? this._renderVirtualProductCardInner(asset, vm, status, text, row, tagsHtml) : (asset.kind === FORMAL_ASSET_KIND.PREPAID_AMOUNT || asset.kind === FORMAL_ASSET_KIND.PREPAID_COUNT) ? this._renderPrepaidProductCardInner(asset, vm, status, text, row, tagsHtml) : `<div class="am-product-card am-formal-product-card" data-product-id="${escapeHtml(asset.id)}"><button type="button" class="am-product-card__close" data-formal-detail-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}">×</button><div class="am-product-card__status" style="background:color-mix(in srgb, ${status.color} 14%, transparent);color:${status.color};"><span class="am-product-card__status-dot" style="background:${status.color};"></span>${escapeHtml(this._t(status.key, asset.status))}</div><div class="am-product-card__header"><div class="am-product-card__head-main"><div class="am-product-card__cat-chip">${escapeHtml(this._formalKindLabel(asset.kind))}</div><div class="am-product-card__name">${escapeHtml(asset.name)}</div>${tagsHtml ?`<div class="am-product-card__tags">${tagsHtml}</div>`: ''}</div></div><div class="am-product-card__body"><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${row(this._t('formalCanonicalName', '名称'), text(asset.name))}${row(this._t('productDetailType', '类型'), text(this._formalKindLabel(asset.kind)))}${row(this._t('formalCategory', '分类'), text(vm.category.id))}</section><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionCost', '成本'))}</div>${financeRows}${dailyRow}${physicalDateRows}${saleRow}</section><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionExpiry', '重要日期'))}</div>${importantRow}${prepaidRow}</section><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('formalSidecarsTitle', '关联记录'))}</div>${sidecarRows}</section>${periodRows ?`<section class="am-product-section"><div class="am-product-section__title">订阅历史</div>${periodRows}</section>`: ''}</div><div class="am-product-card__actions">${workflowButtons}<button type="button" class="am-product-action am-product-action--primary" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button><button type="button" class="am-product-action" data-formal-delete>${escapeHtml(this._t('menuDelete', '删除'))}</button>${statusButtons}</div></div>`;
         const formalDetailHeader = node.querySelector('.am-product-card__header');
         if (formalDetailHeader && !formalDetailHeader.querySelector('.am-product-card__cover')) {
@@ -20289,8 +20319,19 @@ const subscriptionAutoRenewChecked = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SU
         // 共同祖先（遮罩）导致卡片误关。记录按下起点，只有起点也在遮罩上时「点空白关闭」才生效。
         node.addEventListener('mousedown', event => { node._amPressStartedOnMask = event.target === node; });
         node.onclick = event => { if (event.target === node && node._amPressStartedOnMask !== false) this.closeProductCard(); };
-        host.appendChild(node);
+        if (liveMask && liveMask.parentNode === host) {
+            // v3.0.0：同一同步任务内替换节点——浏览器只会绘制最终状态，没有「先消失再出现」的空帧。
+            liveMask.replaceWith(node);
+        } else {
+            host.appendChild(node);
+        }
         this._productCardHost = host;
+        // 滚动位置在节点进入 DOM 之后再写（未入 DOM 的节点没有布局，写了不生效）；与挂载同属一个同步任务，
+        // 不会产生可见的「先在顶部再跳回去」。
+        if (inPlace && savedState && savedState.scrollTop) {
+            const nextBody = node.querySelector('.am-product-card__body');
+            if (nextBody) nextBody.scrollTop = savedState.scrollTop;
+        }
         node.querySelector('[data-formal-detail-close]').onclick = () => this.closeProductCard();
         node.querySelector('[data-formal-edit]').onclick = () => { this.closeProductCard(); this.openEditDialog(asset.id); };
         // P3：清理未知 kind 兜底模板可能残留的旧 footer 复制入口；唯一入口由
@@ -20298,7 +20339,17 @@ const subscriptionAutoRenewChecked = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SU
         node.querySelectorAll('[data-formal-copy-ref]').forEach(button => button.remove());
         // v2.5.0 阶段4：详情卡「笔记关联」区——owned 与 wishlist 都注入（写入入口
         // 仅 owned，见 _mountRelatedNotesSection 契约说明），body 顶部（基础区上方）异步渲染。
-        this._mountRelatedNotesSection(node, asset, host);
+        const carriedRelated = inPlace && savedState ? savedState.related : null;
+        if (carriedRelated) {
+            // 已渲染的「笔记关联」区原样搬入（同一 DOM 节点，按钮闭包继续有效；节点此前已从旧卡取下），
+            // 位置与首次挂载一致。
+            const body = node.querySelector('.am-product-card__body');
+            const baseSection = body ? body.querySelector('.am-product-section') : null;
+            if (body && baseSection) body.insertBefore(carriedRelated, baseSection);
+            else if (body) body.appendChild(carriedRelated);
+        } else {
+            this._mountRelatedNotesSection(node, asset, host);
+        }
         const formalDeleteBtn = node.querySelector('[data-formal-delete]');
         if (formalDeleteBtn) formalDeleteBtn.onclick = () => { this.closeProductCard(); this.confirmDelete(asset.id); };
         const workflow = (selector, action) => { const button = node.querySelector(selector); if (button) button.onclick = action; };
@@ -24769,6 +24820,9 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
             if (saveButton) { saveButton.disabled = true; saveButton.setAttribute('aria-busy', 'true'); }
             try {
                 // 需求4：保存从 form.elements 直读（v0.14 教训）；cycle 持久化到 details.billingPlan.cycle（D6）。
+                // v3.0.0：从详情卡发起的续订（如订阅历程顶部的「续订」行）——提交前留住详情卡，
+                // 保存后原位换新；此前卡片被域方法末尾的 renderDock 清掉且不重开，续订后卡片直接消失。
+                const cardWasOpen = !!this._captureProductCardForRefresh(id, host);
                 await this.renewSubscription(id, {
                     startDate: form.elements.startDate.value,
                     endDate: form.elements.endDate.value,
@@ -24778,7 +24832,8 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
                 this.showToast('✓ ' + this._t('subscriptionRenewSuccess', '续费成功'));
                 // 需求4（验收4）：保存即关闭（mask 从 DOM 移除），不再 this.openRenewSheet(id) 重开。
                 close();
-                this._runGuardedUiEffects({ renderDock: true, refreshModal: true });
+                if (cardWasOpen) await this._reopenProductCardKeepingScroll(id, host);
+                else this._runGuardedUiEffects({ renderDock: true, refreshModal: true });
             } catch (error) {
                 submitting = false;
                 if (saveButton) { saveButton.disabled = false; saveButton.setAttribute('aria-busy', 'false'); }
@@ -24820,25 +24875,39 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
     }
 
     /**
-     * v3.0.0：关闭并原 host 重开详情卡，保留正文滚动位置。
-     * 订阅历程连续补录 / 编辑多期时，重开卡片若回到顶部，用户每次都要重新滚回时间轴。
+     * v3.0.0：卡片内操作（补录 / 编辑周期 / 删除周期 / 续订）提交前，留住当前详情卡的状态。
+     * 域方法保存末尾的 _runGuardedUiEffects 会调 renderDock() / refreshModalContent() 重置宿主
+     * innerHTML——详情卡挂在 dock 面板里时会连同 sheet 一起被清掉，等提交完成再找旧卡已经找不到。
+     * 提前记下宿主、正文滚动位置与已渲染的「笔记关联」区节点，供 _reopenProductCardKeepingScroll
+     * 原位换新（禁用入场动画、不重走 loading）。当前没有打开同一资产的详情卡时返回 null。
+     */
+    _captureProductCardForRefresh(id, host) {
+        const scope = host || this._productCardHost || document;
+        const mask = scope && scope.querySelector ? scope.querySelector('.am-product-card-mask') : null;
+        if (!mask || !mask.parentNode || !mask.querySelector('[data-product-id="' + id + '"]')) {
+            this._productCardRefreshState = null;
+            return null;
+        }
+        const body = mask.querySelector('.am-product-card__body');
+        this._productCardRefreshState = {
+            id: id,
+            host: mask.parentNode,
+            scrollTop: body ? (Number(body.scrollTop) || 0) : 0,
+            related: mask.querySelector('.am-related-notes'),
+        };
+        return this._productCardRefreshState;
+    }
+
+    /**
+     * v3.0.0：详情卡原位换新（不闪一下）。
+     * 订阅历程补录 / 编辑 / 删除后需要刷新卡片；此前的做法是关掉再重开——入场动画会重播一遍、
+     * 「笔记关联」区会先闪一下 loading，连续操作多期时还要滚回时间轴。现在走 openFormalProductCard
+     * 的就地模式：同一任务内换新节点，保留滚动位置与已渲染的笔记关联区。
      */
     async _reopenProductCardKeepingScroll(id, host) {
-        let scrollTop = 0;
-        const scope = host || document;
-        try {
-            const body = scope.querySelector ? scope.querySelector('.am-product-card__body') : null;
-            if (body) scrollTop = Number(body.scrollTop) || 0;
-        } catch (error) { scrollTop = 0; }
-        this.closeProductCard();
-        // 调用方已在 try 里：数据此时已落盘，重开卡片自身出错不能变成「保存失败」的误导提示。
-        try { await this.openFormalProductCard(id, host); }
-        catch (error) { console.warn('[AssetManagement] reopen product card failed:', error && error.message); return; }
-        if (!scrollTop) return;
-        try {
-            const body = scope.querySelector ? scope.querySelector('.am-product-card__body') : null;
-            if (body) body.scrollTop = scrollTop;
-        } catch (error) { /* 滚动位置只是体验优化，失败不影响数据 */ }
+        // 调用方已在 try 里：数据此时已落盘，刷新卡片自身出错不能变成「保存失败」的误导提示。
+        try { await this.openFormalProductCard(id, host, { inPlace: true }); }
+        catch (error) { console.warn('[AssetManagement] product card in-place refresh failed:', error && error.message); }
     }
 
     /**
@@ -24867,6 +24936,8 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
                     text: this._t('subscriptionPeriodDeleteConfirm', '确认删除这期订阅周期？这一期的付款金额会一并作废，净成本与日均成本随之回退，操作会记入操作日志。'),
                     onConfirm: async () => {
                         try {
+                            // v3.0.0：删除前留住详情卡（保存末尾会被 renderDock 清掉），完成后原位换新。
+                            this._captureProductCardForRefresh(asset.id, host);
                             await this.deleteSubscriptionPeriod(asset.id, period.id);
                             this.showToast('✓ ' + this._t('subscriptionPeriodDeleted', '订阅周期已删除'));
                             await this._reopenProductCardKeepingScroll(asset.id, host);
@@ -25057,6 +25128,8 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
             submitting = true;
             const saveButton = form.querySelector('[type="submit"]');
             if (saveButton) { saveButton.disabled = true; saveButton.setAttribute('aria-busy', 'true'); }
+            // v3.0.0：提交前留住详情卡（保存末尾会被 renderDock 清掉），提交后原位换新。
+            this._captureProductCardForRefresh(id, host);
             try {
                 await this.backfillSubscriptionPeriod(id, {
                     startDate: startDate,
@@ -25200,6 +25273,8 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
             submitting = true;
             const saveButton = form.querySelector('[type="submit"]');
             if (saveButton) { saveButton.disabled = true; saveButton.setAttribute('aria-busy', 'true'); }
+            // v3.0.0：提交前留住详情卡（保存末尾会被 renderDock 清掉），提交后原位换新。
+            this._captureProductCardForRefresh(id, host);
             try {
                 await this.updateSubscriptionPeriod(id, {
                     periodId: periodId,
