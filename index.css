@@ -13590,13 +13590,32 @@
 .am-product-timeline__meta { display: flex; align-items: center; gap: 8px; margin-top: 2px; flex-wrap: wrap; }
 .am-product-timeline__kind { font-size: 12px; color: var(--b3-text-color-secondary); }
 .am-product-timeline__amount { font-size: 12px; color: var(--b3-text-color-secondary); }
-/* v2.6.8：订阅历程逐期操作——「最新」徽章 + 编辑 / 删除小按钮（删除仅最新一期渲染） */
+/* v2.6.8：订阅历程逐期操作——「最新」徽章 + 编辑 / 删除小按钮（v3.0.0 起共 ≥2 期时每期可删） */
 .am-product-timeline__latest { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--b3-theme-primary, #3575f3); background: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 10%, transparent); vertical-align: 1px; }
 .am-product-timeline__actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .am-product-timeline__action { padding: 2px 8px; border: 1px solid var(--b3-border-color); border-radius: 8px; background: transparent; color: var(--b3-theme-on-background); font-size: 12px; line-height: 1.4; cursor: pointer; transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease; }
 .am-product-timeline__action:hover { background: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 10%, transparent); color: var(--b3-theme-primary, #3575f3); border-color: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 40%, transparent); }
 .am-product-timeline__action--danger:hover { background: rgba(214, 69, 69, 0.10); color: #d64545; border-color: rgba(214, 69, 69, 0.45); }
 [data-theme-mode="dark"] .am-product-timeline__action--danger:hover, .b3-theme-dark .am-product-timeline__action--danger:hover { background: rgba(255, 138, 138, 0.12); color: #ff9a9a; border-color: rgba(255, 154, 154, 0.45); }
+
+/* v3.0.0：订阅历程区标题行——常驻「添加历史记录」入口（补录中断前 / 更早的订阅周期）。
+   胶囊按钮沿用「笔记关联 · 复制块引用」的视觉语言，字号 / 高度更紧凑以贴合时间轴。 */
+.am-subscription-history__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.am-subscription-history__header .am-product-section__title { min-width: 0; margin: 0; }
+.am-subscription-history__add {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--b3-border-color);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--b3-theme-on-background);
+    font-size: var(--am-fs-meta, 12px);
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.am-subscription-history__add:hover { border-color: var(--b3-theme-primary); color: var(--b3-theme-primary); background: var(--b3-list-hover); }
 
 /* ---------- Stage 4: prepaid detail card + quick-action sheet ---------- */
 .am-product-timeline__amount--in { color: #4f9e2b; font-weight: 600; }

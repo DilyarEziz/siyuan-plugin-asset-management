@@ -84,6 +84,15 @@ v0.18 引入 formal-v2 schemaGeneration。v0.17 的 formal-v1 数据**不会自�
 - 手动续订可对已到期（`autoRenew=false`）的订阅生效，且**不得强制打开** autoRenew。
 - 旧的 `subscriptionCancelled` / `subscriptionSkipped` 运行时语义已删除（asset 不再通过 `status=retired` 表达取消订阅）。
 
+### 订阅历程补录与管理（v3.0.0）
+
+- **补录历史订阅周期**：`backfillSubscriptionPeriod` 在同一事务创建 `subscriptionPayment` financial event（`effectiveDate = startDate`）+ billing period + lifecycle（`kind='statusChanged'`、`details.action='subscriptionPeriodBackfilled'`）+ operationLog（type `subscription-backfill`）。
+  - 仅用于历史：`endDate` 不得晚于今天；未来的周期走续订。
+  - **不改** `details.billingPlan.cycle` / `autoRenew` / `status` / `acquiredOn`——计费周期只用于推算默认结束日，不落盘（补一段历史上的月付不得改写当前年付计划）。
+  - 与既有有效周期不得重叠，允许空档；补录早于 `acquiredOn` 的周期合法（周期与 `acquiredOn` 之间没有不变式约束）。
+- **周期管理**：任意一期 active 周期均可删除（必须保留至少 1 期；同事务 void 其付款）；任意一期的付款金额均可按 `periodId` void-and-replace 更正；编辑周期时起止日期与金额在同一事务保存。
+- **不变式**：任何周期记录（含已 void 的）的 `paymentEventId` 都必须指向未 void 的 `subscriptionPayment`。付款被替换时，所有引用它的周期记录（含已 void 的）一并重指到替换事件；删除周期时该周期记录被硬删除、付款置 void。
+
 ## 跨类型日期投影
 
 `getFormalNextImportantDate()` 是唯一的只读聚合入口：实物取 `warrantyEndsOn`，订阅取当前/最后周期结束日，预付取 `expiresOn`，买断资产无到期日。该值用于提醒、排序和报表，**绝不写回主表**。

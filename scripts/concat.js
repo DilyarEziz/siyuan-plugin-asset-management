@@ -173,7 +173,7 @@ function wrapAsIIFE(src, nsName) {
  */
 function getDestructureBlock() {
     return [
-        'const { escapeHtml, genId, createStableId, formatDate: fmtDate, todayISO, daysBetween, daysUntil, formatCNY: fmtPrice, formatCurrency, ISO4217_CODES, currencyExponent, parseMajorToMinor, minorToMajorString, formatAmountMinor, formatRemainingBadge, DEFAULT_USD_CNY_RATE, convertToCNYMinor, formatCNYApproxHint } = __am_algos;',
+        'const { escapeHtml, genId, createStableId, formatDate: fmtDate, todayISO, daysBetween, daysUntil, formatCNY: fmtPrice, formatCurrency, ISO4217_CODES, currencyExponent, parseMajorToMinor, minorToMajorString, isBusinessDate, formatAmountMinor, formatRemainingBadge, DEFAULT_USD_CNY_RATE, convertToCNYMinor, formatCNYApproxHint } = __am_algos;',
         'const {',
         '    STATUSES,',
         '    SORTS,',

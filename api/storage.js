@@ -473,12 +473,13 @@ function assertFormalOperationLog(record, path, owned, wishlistIds, tagsById, di
     // v2.6.8：subscription-period-delete（deleteSubscriptionPeriod，oldValue 为周期记录）
     // 收录；prepaid-delete 补录——deleteFormalWorkflowRecord('prepaid') 一直会写该 type，
     // 此前缺失导致删除预付流水事务必然失败（operationLogs[].type is invalid）。
+    // v3.0.0：subscription-backfill（backfillSubscriptionPeriod，newValue 为补录周期摘要）收录。
     const ordinary = ['add', 'update', 'set-status', 'restore', 'status-restore',
         'subscription-renew', 'subscription-cancel', 'subscription-skip', 'subscription-reopen', 'subscription-auto-renew-toggle',
         'physical-retire', 'physical-sale',
         'maintenance-add', 'maintenance-delete', 'usage-add', 'usage-delete',
         'prepaid-inflow', 'prepaid-outflow', 'prepaid-refund', 'prepaid-adjust', 'prepaid-delete',
-        'subscription-period-delete'];
+        'subscription-period-delete', 'subscription-backfill'];
     const purchase = record.type === 'wishlist-to-active' || record.type === 'wishlist-purchase';
     const tagOperation = record.type === 'tag-create' || record.type === 'tag-delete';
     const tagStyleUpdate = record.type === 'tag-update';

@@ -3003,6 +3003,51 @@ _getDeleteSidecarSnapshotForAsset(sidecarSnapshot, assetId) {
     }
 
     /**
+     * v3.0.0：补录历史订阅周期（用户需求：订阅中断前 / 更早的订阅想把时间与金额记下来）。
+     *   - 同事务创建 subscriptionPayment financial event（effectiveDate = startDate）
+     *     + billing period + lifecycle（statusChanged/subscriptionPeriodBackfilled）
+     *     + opLog（type='subscription-backfill'，storage 白名单 v3.0.0 起收录）；
+     *   - 与续订（_formalRenewSubscription）的差异：不改 details.billingPlan.cycle、
+     *     不改 autoRenew / status / acquiredOn——补一段历史上的月付不得改写当前年付计划，
+     *     订阅开始日期与日均口径保持不变（用户要改可走「开始日期」编辑）；
+     *   - 校验：日期格式、startDate <= endDate、endDate <= 今天（历史语义；续订走续订入口）、
+     *     与既有有效周期不重叠（允许空档）、金额 > 0 安全整数（账单期必须关联有效付款）。
+     */
+    async backfillSubscriptionPeriod(id, data) {
+        const input = data || {}; const context = await this._commitAssetAuditMutation(snapshot => {
+            const asset = snapshot.assets.find(item => item.id === id);
+            if (!asset || asset.kind !== FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION || asset.status === 'wishlist') throw new Error('subscription asset is required');
+            const startDate = input.startDate;
+            const endDate = input.endDate;
+            if (!isBusinessDate(startDate) || !isBusinessDate(endDate)) throw new Error('invalid subscription period');
+            if (startDate > endDate) throw new Error('subscription period end date must not be before its start date');
+            if (endDate > todayISO()) throw new Error('a backfilled subscription period must end on or before today');
+            const amountMinor = Number.isSafeInteger(input.amountMinor)
+                ? input.amountMinor
+                : parseMajorToMinor(String(input.amount || ''), asset.currency);
+            if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) throw new Error('invalid subscription payment amount');
+            const existingPeriods = (snapshot.subscriptionPeriods || []).filter(item => item && item.assetId === asset.id && !item.voidedAt);
+            const overlap = existingPeriods.some(item => startDate <= item.endDate && endDate >= item.startDate);
+            if (overlap) throw new Error('subscription period overlaps an existing billing period');
+            const payment = this._formalWorkflowFinancial(asset, startDate, FINANCIAL_EVENT_TYPE.SUBSCRIPTION_PAYMENT, FINANCIAL_DIRECTION.OUTFLOW, amountMinor, {});
+            const now = new Date().toISOString();
+            const period = normalizeSubscriptionPeriodRecord({ id: createStableId(), assetId: asset.id, occurredAt: now, effectiveDate: startDate, createdAt: now, source: 'user', correlationId: null, note: '', metadata: {}, replacesEventId: null, voidedAt: null, kind: 'billing', startDate, endDate, paymentEventId: payment.id });
+            const lifecycle = this._formalWorkflowLifecycle(asset.id, startDate, 'statusChanged', { action: 'subscriptionPeriodBackfilled', periodId: period.id, paymentEventId: payment.id, startDate, endDate, amountMinor });
+            const opLog = { id: createStableId(), type: 'subscription-backfill', assetId: asset.id, assetName: asset.name, field: 'subscription.period', oldValue: null, newValue: { id: asset.id, startDate, endDate, amountMinor, periodId: period.id, paymentEventId: payment.id }, ts: now };
+            return {
+                assets: snapshot.assets,
+                financialEvents: snapshot.financialEvents.concat(payment),
+                subscriptionPeriods: snapshot.subscriptionPeriods.concat(period),
+                lifecycleEvents: snapshot.lifecycleEvents.concat(lifecycle),
+                operationLogs: [opLog].concat(snapshot.operationLogs || []),
+                context: { asset: asset, payment: payment, period: period }
+            };
+        });
+        this._runGuardedUiEffects({ renderDock: true, refreshModal: true });
+        return context && context.asset;
+    }
+
+    /**
      * formal-v2 严格层切换订阅自动续费：
      *   - 仅修改 details.autoRenew
      *   - 写一条 lifecycle event（kind 复用 statusChanged，details.action 区分 enabled/disabled）
@@ -3089,9 +3134,12 @@ _getDeleteSidecarSnapshotForAsset(sidecarSnapshot, assetId) {
     /**
      * v2.6.8（续订周期可编辑）：按 periodId 编辑任意一期订阅周期的 startDate / endDate。
      *   - void-and-replace 该周期记录：新周期沿用 kind / paymentEventId，仅替换起止日期；
+     *   - v3.0.0：可选金额更正——传入 amount / amountMinor 且与现值不同时，同事务
+     *     void-and-replace 该期付款（沿用 correctSubscriptionPaymentAmount 的链愈合口径），
+     *     新周期 paymentEventId 指向替换事件；不传 amount 不动付款（原行为）；
      *   - 校验：日期格式、startDate <= endDate，且重跑 validateSubscriptionPeriodsNoOverlap
      *     （失败即 throw 回滚，数据无变更）——相邻周期只允许相邻不允许重叠，允许出现空档；
-     *   - 不修改资产主实体、不修改付款事件（付款金额更正走 correctSubscriptionPaymentAmount，
+     *   - 不修改资产主实体（付款金额单独更正走 correctSubscriptionPaymentAmount(periodId)，
      *     首期开始日期重锚 + acquiredOn 同步走 updateSubscriptionStartDate）；
      *   - 写 lifecycle（statusChanged/subscriptionPeriodDatesUpdated）+ opLog（type='update'，白名单合法）。
      */
@@ -3108,15 +3156,61 @@ _getDeleteSidecarSnapshotForAsset(sidecarSnapshot, assetId) {
             const target = (snapshot.subscriptionPeriods || []).find(item => item && item.assetId === asset.id && !item.voidedAt && item.id === dto.periodId);
             if (!target) throw new Error('no subscription period to edit');
             const now = new Date().toISOString();
+            // v3.0.0：可选金额更正（与日期同一事务）。传入 amount 且与现值不同 →
+            // void-and-replace 该期付款（沿用 correctSubscriptionPaymentAmount 的链愈合口径），
+            // 周期 paymentEventId 重指替换事件；不传 amount 保持原行为（不动付款）。
+            let nextFinancialEvents = snapshot.financialEvents;
+            let paymentEventId = target.paymentEventId;
+            let amountCorrection = null;
+            const hasAmountInput = dto.amountMinor != null || (typeof dto.amount === 'string' && dto.amount.trim() !== '');
+            if (hasAmountInput) {
+                const amountMinor = Number.isSafeInteger(dto.amountMinor)
+                    ? dto.amountMinor
+                    : parseMajorToMinor(String(dto.amount || ''), asset.currency);
+                if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) throw new Error('invalid subscription payment amount');
+                const currentPay = target.paymentEventId == null ? null
+                    : (snapshot.financialEvents || []).find(event => event && event.id === target.paymentEventId && !event.voidedAt);
+                if (!currentPay) throw new Error('no subscription payment event to correct');
+                if (currentPay.amountMinor !== amountMinor) {
+                    const healed = (snapshot.financialEvents || []).map(event => {
+                        if (event && event.assetId === asset.id && event.voidedAt && event.replacesEventId != null) {
+                            return Object.assign({}, event, { replacesEventId: null });
+                        }
+                        return event;
+                    });
+                    const voidedPay = Object.assign({}, currentPay, { voidedAt: now, replacesEventId: null });
+                    const replacementPay = normalizeFinancialRecord({ id: createStableId(), assetId: asset.id, occurredAt: now, effectiveDate: currentPay.effectiveDate, createdAt: now, source: 'user', correlationId: null, note: '', metadata: {}, replacesEventId: currentPay.id, voidedAt: null, direction: FINANCIAL_DIRECTION.OUTFLOW, eventType: FINANCIAL_EVENT_TYPE.SUBSCRIPTION_PAYMENT, currency: asset.currency, amountMinor: amountMinor });
+                    nextFinancialEvents = healed.map(event => event.id === currentPay.id ? voidedPay : event).concat(replacementPay);
+                    const chain = validateFinancialReplacementChain(nextFinancialEvents);
+                    if (!chain.valid) throw new Error('financial replacement chain is invalid: ' + chain.errors.join('; '));
+                    paymentEventId = replacementPay.id;
+                    amountCorrection = { fromAmountMinor: currentPay.amountMinor, toAmountMinor: amountMinor, paymentEventId: replacementPay.id, replacesPaymentEventId: currentPay.id };
+                }
+            }
             const voided = Object.assign({}, target, { voidedAt: now });
-            const replacement = normalizeSubscriptionPeriodRecord({ id: createStableId(), assetId: asset.id, occurredAt: now, effectiveDate: newStartDate, createdAt: now, source: 'user', correlationId: null, note: '', metadata: {}, replacesEventId: target.id, voidedAt: null, kind: target.kind, startDate: newStartDate, endDate: newEndDate, paymentEventId: target.paymentEventId });
-            const nextPeriods = snapshot.subscriptionPeriods.map(item => item.id === target.id ? voided : item).concat(replacement);
+            const replacement = normalizeSubscriptionPeriodRecord({ id: createStableId(), assetId: asset.id, occurredAt: now, effectiveDate: newStartDate, createdAt: now, source: 'user', correlationId: null, note: '', metadata: {}, replacesEventId: target.id, voidedAt: null, kind: target.kind, startDate: newStartDate, endDate: newEndDate, paymentEventId: paymentEventId });
+            // 先作废原周期，再把所有仍指向旧付款的周期记录重指到替换事件——含已作废的周期：
+            // storage 不变式要求任何周期记录（void 与否）的 paymentEventId 都必须指向
+            // 未 void 的 subscriptionPayment（correctSubscriptionPaymentAmount 同款处理）；
+            // 原付款引用的审计线索由 lifecycle / opLog 的 replacesPaymentEventId 承载。
+            const repointedPayId = amountCorrection ? amountCorrection.replacesPaymentEventId : null;
+            const nextPeriods = snapshot.subscriptionPeriods
+                .map(item => item.id === target.id ? voided : item)
+                .map(item => (repointedPayId && item && item.paymentEventId === repointedPayId)
+                    ? Object.assign({}, item, { paymentEventId: paymentEventId }) : item)
+                .concat(replacement);
             const overlap = validateSubscriptionPeriodsNoOverlap(nextPeriods);
             if (!overlap.valid) throw new Error('subscription period overlaps an existing billing period: ' + overlap.errors.join('; '));
-            const lifecycle = this._formalWorkflowLifecycle(asset.id, newStartDate, 'statusChanged', { action: 'subscriptionPeriodDatesUpdated', periodId: replacement.id, replacesPeriodId: target.id, fromStartDate: target.startDate, toStartDate: newStartDate, fromEndDate: target.endDate, toEndDate: newEndDate });
-            const opLog = this._newFormalOperationLog('update', asset, asset, asset, 'subscription.periodDates');
+            const lifecycleDetails = { action: 'subscriptionPeriodDatesUpdated', periodId: replacement.id, replacesPeriodId: target.id, fromStartDate: target.startDate, toStartDate: newStartDate, fromEndDate: target.endDate, toEndDate: newEndDate };
+            if (amountCorrection) {
+                // 同事务内的金额更正并入同一条 lifecycle（审计可见新旧金额与替换付款）。
+                Object.assign(lifecycleDetails, { amountCorrected: true, fromAmountMinor: amountCorrection.fromAmountMinor, toAmountMinor: amountCorrection.toAmountMinor, paymentEventId: amountCorrection.paymentEventId, replacesPaymentEventId: amountCorrection.replacesPaymentEventId });
+            }
+            const lifecycle = this._formalWorkflowLifecycle(asset.id, newStartDate, 'statusChanged', lifecycleDetails);
+            const opLog = this._newFormalOperationLog('update', asset, asset, asset, amountCorrection ? 'subscription.period' : 'subscription.periodDates');
             return {
                 assets: snapshot.assets,
+                financialEvents: nextFinancialEvents,
                 subscriptionPeriods: nextPeriods,
                 lifecycleEvents: snapshot.lifecycleEvents.concat(lifecycle),
                 operationLogs: [opLog].concat(snapshot.operationLogs || []),
@@ -3128,9 +3222,10 @@ _getDeleteSidecarSnapshotForAsset(sidecarSnapshot, assetId) {
     }
 
     /**
-     * v2.6.8（误续订可删除）：删除最新一期订阅周期（撤销记错的续订）。
-     *   - 仅允许删除最新（startDate 最大）一期，且该资产至少存在 2 期 active 周期——
-     *     只剩一期时不存在「误续订」，改用编辑日期或删除整个资产；
+     * v2.6.8（误续订可删除）：删除订阅周期。
+     *   - v3.0.0 起放开为任意一期可删（补录的历史周期记错了同样要能收拾），
+     *     仅保留约束：该资产至少存在 2 期 active 周期——只剩一期时不给删除，
+     *     改用编辑日期 / 金额或删除整个资产（v2.6.8 原口径）；
      *   - 周期记录硬删除（与 deleteFormalWorkflowRecord 维保 / 预付流水同口径），
      *   - 关联付款事件置 voidedAt（金额投影 / 订阅累计支出随之回退）；
      *     若该付款是 void-and-replace 链上的替换事件，需同步清空其 replacesEventId——
@@ -3146,9 +3241,8 @@ _getDeleteSidecarSnapshotForAsset(sidecarSnapshot, assetId) {
             const active = (snapshot.subscriptionPeriods || []).filter(item => item && item.assetId === asset.id && !item.voidedAt);
             if (!active.length) throw new Error('no subscription period to delete');
             if (active.length < 2) throw new Error('the only subscription period cannot be deleted; edit its dates or delete the asset instead');
-            active.sort((a, b) => a.startDate.localeCompare(b.startDate) || a.endDate.localeCompare(b.endDate));
-            const target = active[active.length - 1];
-            if (target.id !== periodId) throw new Error('only the latest subscription period can be deleted');
+            const target = active.find(item => item.id === periodId);
+            if (!target) throw new Error('no subscription period to delete');
             const now = new Date().toISOString();
             const nextPeriods = snapshot.subscriptionPeriods.filter(item => !item || item.id !== target.id);
             const payment = target.paymentEventId == null ? null
@@ -3176,8 +3270,10 @@ _getDeleteSidecarSnapshotForAsset(sidecarSnapshot, assetId) {
     }
 
     /**
-     * 需求1（编辑金额，D1/D2 void-and-replace）：更正最近一期订阅付款金额。
-     *   - 取该资产最新（effectiveDate/occurredAt 最大）的未 void subscriptionPayment 事件；
+     * 需求1（编辑金额，D1/D2 void-and-replace）：更正订阅付款金额。
+     *   - 默认取该资产最新（effectiveDate/occurredAt 最大）的未 void subscriptionPayment 事件；
+     *     v3.0.0 起支持 input.periodId 定向更正任意一期（订阅历程逐期编辑金额，
+     *     补录的历史期不再受「仅最新一期」限制）；不传 periodId 保持原口径；
      *   - void-and-replace：旧事件标记 voidedAt，新建一条 subscriptionPayment（amountMinor=新值，
      *     replacesEventId=旧事件 id，沿用 effectiveDate/currency/direction），通过 validateFinancialReplacementChain；
      *   - 关键：storage 要求周期 paymentEventId 指向未 void 的付款事件，故同步把指向旧付款的周期
@@ -3202,10 +3298,20 @@ _getDeleteSidecarSnapshotForAsset(sidecarSnapshot, assetId) {
                 }
                 return event;
             });
-            const payments = healedFinancialEvents.filter(event => event && event.assetId === asset.id && !event.voidedAt && event.eventType === FINANCIAL_EVENT_TYPE.SUBSCRIPTION_PAYMENT);
-            if (!payments.length) throw new Error('no subscription payment event to correct');
-            payments.sort((a, b) => (a.effectiveDate || '').localeCompare(b.effectiveDate || '') || (a.occurredAt || '').localeCompare(b.occurredAt || '') || (a.createdAt || '').localeCompare(b.createdAt || ''));
-            const target = payments[payments.length - 1];
+            let target;
+            if (dto.periodId != null) {
+                // v3.0.0：按周期定向——周期关联的付款即目标（周期引用必为未 void 付款）。
+                const period = (snapshot.subscriptionPeriods || []).find(item => item && item.assetId === asset.id && !item.voidedAt && item.id === dto.periodId);
+                if (!period) throw new Error('no subscription period to correct');
+                target = healedFinancialEvents.find(event => event && event.id === period.paymentEventId
+                    && !event.voidedAt && event.eventType === FINANCIAL_EVENT_TYPE.SUBSCRIPTION_PAYMENT);
+                if (!target) throw new Error('no subscription payment event to correct');
+            } else {
+                const payments = healedFinancialEvents.filter(event => event && event.assetId === asset.id && !event.voidedAt && event.eventType === FINANCIAL_EVENT_TYPE.SUBSCRIPTION_PAYMENT);
+                if (!payments.length) throw new Error('no subscription payment event to correct');
+                payments.sort((a, b) => (a.effectiveDate || '').localeCompare(b.effectiveDate || '') || (a.occurredAt || '').localeCompare(b.occurredAt || '') || (a.createdAt || '').localeCompare(b.createdAt || ''));
+                target = payments[payments.length - 1];
+            }
             const now = new Date().toISOString();
             const voided = Object.assign({}, target, { voidedAt: now, replacesEventId: null });
             const replacement = normalizeFinancialRecord({ id: createStableId(), assetId: asset.id, occurredAt: now, effectiveDate: target.effectiveDate, createdAt: now, source: 'user', correlationId: null, note: '', metadata: {}, replacesEventId: target.id, voidedAt: null, direction: FINANCIAL_DIRECTION.OUTFLOW, eventType: FINANCIAL_EVENT_TYPE.SUBSCRIPTION_PAYMENT, currency: asset.currency, amountMinor: amountMinor });
@@ -7817,6 +7923,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             'wishlist-purchase': ['opLogTypeWishlistToActive', '种草转正'],
             'wishlist-abandon': ['opLogTypeWishlistAbandon', '拔草'],
             'subscription-renew': ['opLogTypeSubscriptionRenew', '订阅续订'],
+            'subscription-backfill': ['opLogTypeSubscriptionBackfill', '补录订阅周期'],
             'subscription-period-delete': ['opLogTypeSubscriptionPeriodDelete', '删除续订周期'],
             'subscription-auto-renew-toggle': ['opLogTypeSubscriptionAutoRenewToggle', '自动续费切换'],
             'prepaid-opening': ['opLogTypePrepaidOpening', '预付开卡'],
@@ -9773,10 +9880,11 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
                 .slice()
                 .sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || '')));
             const finById = new Map((Array.isArray(domain.financialEvents) ? domain.financialEvents : []).map(event => [event.id, event]));
-            // v2.6.8：订阅历程逐期操作——每期可改起止日期；最新一期（首行）且共 ≥2 期时
-            // 额外给「删除」（撤销误录入的续订；仅剩一期不存在误续订，不给删除入口）。
+            // v2.6.8：订阅历程逐期操作——每期可改起止日期与金额；共 ≥2 期时每期给「删除」
+            // （v3.0.0 起放开为任意一期可删：补录的历史周期记错了同样要能收拾；
+            // 仅剩一期不给删除入口，避免删空）。
             const latestPeriodId = periods.length ? periods[0].id : null;
-            const canDeleteLatest = periods.length >= 2;
+            const canDelete = periods.length >= 2;
             const timelineHtml = periods.length
                 ? `<div class="am-product-timeline">${periods.map(period => {
                     const rawKind = period.kind || '';
@@ -9787,12 +9895,13 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
                     const isLatest = period.id === latestPeriodId;
                     const actionsHtml = `<span class="am-product-timeline__actions">`
                         + `<button type="button" class="am-product-timeline__action" data-period-edit="${escapeHtml(period.id)}" aria-label="${escapeHtml(this._t('subscriptionPeriodEdit', '编辑本期'))}">${escapeHtml(this._t('subscriptionPeriodEditBtn', '编辑'))}</button>`
-                        + (isLatest && canDeleteLatest ? `<button type="button" class="am-product-timeline__action am-product-timeline__action--danger" data-period-delete="${escapeHtml(period.id)}" aria-label="${escapeHtml(this._t('subscriptionPeriodDelete', '删除本期'))}">${escapeHtml(this._t('subscriptionPeriodDeleteBtn', '删除'))}</button>` : '')
+                        + (canDelete ? `<button type="button" class="am-product-timeline__action am-product-timeline__action--danger" data-period-delete="${escapeHtml(period.id)}" aria-label="${escapeHtml(this._t('subscriptionPeriodDelete', '删除本期'))}">${escapeHtml(this._t('subscriptionPeriodDeleteBtn', '删除'))}</button>` : '')
                         + `</span>`;
                     return `<div class="am-product-timeline__item"><span class="am-product-timeline__dot"></span><div class="am-product-timeline__main"><div class="am-product-timeline__range">${escapeHtml(period.startDate || '—')} ~ ${escapeHtml(period.endDate || '—')}${isLatest ? `<span class="am-product-timeline__latest">${escapeHtml(this._t('subscriptionPeriodLatest', '最新'))}</span>` : ''}</div><div class="am-product-timeline__meta"><span class="am-product-timeline__kind">${escapeHtml(kindLabel)}</span>${amountHtml}${actionsHtml}</div></div></div>`;
                 }).join('')}</div>`
                 : `<div class="am-product-empty-bar">${escapeHtml(this._t('subscriptionEmpty', '暂无订阅周期记录'))}</div>`;
-            historySection = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('subscriptionPeriods', '订阅历程'))}</div>${timelineHtml}</section>`;
+            // v3.0.0：区标题常驻「添加历史记录」——补录中断前 / 更早的订阅周期（任何订阅状态可见）。
+            historySection = `<section class="am-product-section"><div class="am-subscription-history__header"><div class="am-product-section__title">${escapeHtml(this._t('subscriptionPeriods', '订阅历程'))}</div><button type="button" class="am-subscription-history__add" data-period-add aria-label="${escapeHtml(this._t('subscriptionBackfillTitle', '添加历史订阅'))}">${escapeHtml(this._t('subscriptionPeriodAddBtn', '添加历史记录'))}</button></div>${timelineHtml}</section>`;
         }
         const coverContent = this.renderAssetCoverContent(asset, '📦', 'am-product-card__cover-image', 'am-product-card__cover-fallback');
         const notesSectionHtml = this._renderAssetNotesSectionHtml(asset);
@@ -10846,16 +10955,19 @@ const subscriptionAutoRenewChecked = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SU
         workflow('[data-formal-renew]', () => this.openRenewSheet(asset.id, host));
         // v2.4.1 阶段3：种草详情卡「更新价格」入口（仅 wishlist 渲染该按钮），sheet 与详情卡同 host。
         workflow('[data-wishlist-update-price]', () => this.openWishlistPriceSheet(asset.id, host));
+        // v3.0.0：订阅历程「添加历史记录」入口（任何订阅状态常驻）——补录中断前 / 更早的
+        // 订阅周期（时间 + 金额），sheet 与详情卡同 host。
+        workflow('[data-period-add]', () => this.openSubscriptionBackfillSheet(asset.id, host));
         // v2.6.8：订阅历程「编辑」逐期入口——打开周期日期编辑 sheet（与详情卡同 host）。
         node.querySelectorAll('[data-period-edit]').forEach(button => {
             button.onclick = () => this.openSubscriptionPeriodSheet(asset.id, button.dataset.periodEdit, host);
         });
-        // v2.6.8：订阅历程「删除」入口（仅最新一期渲染）——二次确认后撤销该期续订，
+        // v2.6.8：订阅历程「删除」入口——二次确认后删除该期（v3.0.0 起任意一期可删），
         // 同事务作废其付款事件，成功后原 host 重开详情卡刷新到期日 / 金额投影。
         node.querySelectorAll('[data-period-delete]').forEach(button => {
             button.onclick = () => {
                 this._openScopedConfirm(host, {
-                    title: this._t('subscriptionPeriodDeleteTitle', '删除这期续订'),
+                    title: this._t('subscriptionPeriodDeleteTitle', '删除订阅周期'),
                     text: this._t('subscriptionPeriodDeleteConfirm', '确认删除这期订阅周期？这一期的付款金额会一并作废，净成本与日均成本随之回退，操作会记入操作日志。'),
                     onConfirm: async () => {
                         button.disabled = true;
@@ -15563,13 +15675,132 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
     }
 
     /**
+     * v3.0.0：补录历史订阅 sheet（订阅历程区「添加历史记录」入口）。
+     *   - 结构与 openRenewSheet / openSubscriptionPeriodSheet 同款液态玻璃小 sheet
+     *     （am-edit-sheet-mask.am-workflow-sheet-mask > am-edit-sheet.am-form-shell），
+     *     host 解析与详情卡一致（preferredHost 优先 → 同 stacking context）；
+     *   - 字段：计费周期（仅用于推算默认结束日，不落盘——补一段历史上的月付不得改写
+     *     当前年付计划）、开始日期、结束日期、金额；
+     *   - 默认值：周期 = 当前计费计划周期；金额 = 最近一期付款金额（多数情况同价，可改）；
+     *     开始日期留空由用户选择，选定后按周期推算结束日并钳制到今天以内（补录为历史语义），
+     *     用户手动改过结束日后不再自动覆盖；
+     *   - 保存走 backfillSubscriptionPeriod（结束日期不得晚于今天、不与既有周期重叠；
+     *     失败 toast 且输入保留）；成功后关闭 sheet 并原 host 重开详情卡刷新历程与金额投影。
+     */
+    openSubscriptionBackfillSheet(id, preferredHost) {
+        const asset = (this.assets || []).find(item => item && item.id === id);
+        if (!asset || asset.kind !== FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION || asset.status === 'wishlist') throw new Error('subscription asset is required');
+        const host = preferredHost || this._productCardHost || this.dockElement || this._modalContainer || this._pluginOverlayRoot || document.body;
+        const currency = asset.currency || 'CNY';
+        const currentCycle = asset.details && asset.details.billingPlan && FORMAL_BILLING_CYCLES.indexOf(asset.details.billingPlan.cycle) >= 0 ? asset.details.billingPlan.cycle : 'monthly';
+        const today = todayISO();
+        const defaultAmountMajor = (() => {
+            const payments = (this._financialEvents || []).filter(event => event && event.assetId === asset.id && event.eventType === 'subscriptionPayment' && !event.voidedAt);
+            if (!payments.length) return '';
+            payments.sort((l, r) => String(l.effectiveDate || '').localeCompare(String(r.effectiveDate || '')) || String(l.occurredAt || '').localeCompare(String(r.occurredAt || '')));
+            const last = payments[payments.length - 1];
+            return Number.isSafeInteger(last.amountMinor) ? minorToMajorString(last.amountMinor, currency) : '';
+        })();
+        const datePlaceholder = this._t('datePickerPlaceholder', '选择日期');
+        const mask = document.createElement('div'); mask.className = 'am-edit-sheet-mask am-workflow-sheet-mask';
+        mask.innerHTML = `<div class="am-edit-sheet am-form-shell am-period-edit-sheet"><div class="am-edit-sheet__grabber"></div><header class="am-edit-sheet__header am-form-shell__header"><button type="button" class="am-edit-sheet__close" data-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2 class="am-edit-sheet__title">${escapeHtml(this._t('subscriptionBackfillTitle', '添加历史订阅'))}</h2><span class="am-form-shell__header-spacer"></span></header><form data-backfill-form data-form><div class="am-edit-sheet__body am-form-shell__body"><div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalBillingCycle', '计费周期'))}</span><span class="am-fpc1-row__value am-virtual-inline-select">${this._renderGlassSelectCell('cycle', currentCycle, this._glassCycleOptions())}</span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldStartDate', '开始日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="startDate" data-am-shortcuts="today"><input type="hidden" name="startDate" value=""><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(datePlaceholder)}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('subscriptionBackfillEndDate', '结束日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="endDate" data-am-shortcuts="today"><input type="hidden" name="endDate" value=""><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(datePlaceholder)}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('renewFieldAmount', '金额'))}</span><input class="am-fpc1-row__value" type="number" name="amount" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(defaultAmountMajor)}"></div></div></div><p class="am-product-hint">${escapeHtml(this._t('subscriptionBackfillHint', '用于补记中断前或更早的订阅：填上时间和金额即可。结束日期不能晚于今天；不会改动当前计费计划与订阅开始日期。'))}</p></div><footer class="am-form-shell__footer"><button type="submit" class="am-form-shell__save" data-save>${escapeHtml(this._t('btnSave', '保存'))}<span class="am-form-shell__save-spinner"></span></button></footer></form></div>`;
+        // Escape 语义与 openSubscriptionPeriodSheet 一致：window capture 先于思源冒泡 handler 消费事件，
+        // 且仅在 sheet 为 host 内最顶层插件 sheet 时关闭，避免误关详情卡 / 主 Dialog。
+        const isTopmostPluginSheet = () => {
+            if (!mask.parentNode) return false;
+            const overlays = mask.parentNode.querySelectorAll(':scope > .am-edit-sheet-mask, :scope > .am-product-card-mask');
+            return overlays.length > 0 && overlays[overlays.length - 1] === mask;
+        };
+        const close = () => {
+            window.removeEventListener('keydown', onKeydown, KEYDOWN_CAPTURE_OPTS);
+            if (mask.parentNode) mask.parentNode.removeChild(mask);
+        };
+        const onKeydown = event => {
+            if (event.key !== 'Escape') return;
+            if (this._closeAmGlassSelectPanels()) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+                return;
+            }
+            if (!isTopmostPluginSheet()) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+            close();
+        };
+        const closeBtn = mask.querySelector('[data-close]');
+        if (closeBtn) closeBtn.onclick = close;
+        mask.onclick = event => { if (event.target === mask) close(); };
+        const form = mask.querySelector('form[data-backfill-form]');
+        const cycleInput = form.querySelector('input[name="cycle"]');
+        const startDateInput = form.querySelector('input[name="startDate"]');
+        const endDateInput = form.querySelector('input[name="endDate"]');
+        // 开始日期 / 周期变化 → 按周期推算结束日并钳制到今天以内（补录为历史语义）；
+        // 用户手动改过结束日后不再自动覆盖。
+        let endDateManuallyEdited = false;
+        const recomputeEndDate = () => {
+            if (endDateManuallyEdited) return;
+            const sd = (startDateInput && startDateInput.value) || '';
+            if (!sd) return;
+            const cy = (cycleInput && cycleInput.value) || 'monthly';
+            let computed = getSubscriptionPeriodEnd(sd, cy) || sd;
+            if (computed > today) computed = today;
+            if (endDateInput) {
+                endDateInput.value = computed;
+                const trigger = endDateInput.parentNode.querySelector('[data-am-date-trigger]');
+                if (trigger) trigger.textContent = computed;
+            }
+        };
+        if (cycleInput) cycleInput.addEventListener('change', recomputeEndDate);
+        if (startDateInput) startDateInput.addEventListener('change', recomputeEndDate);
+        if (endDateInput) endDateInput.addEventListener('input', () => { endDateManuallyEdited = true; });
+        this._bindAmDatepickers(mask);
+        this._bindAmGlassSelects(mask);
+        let submitting = false;
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (!this._validateFormBeforeSave(form)) return;
+            if (submitting) return;
+            const startDate = String((form.elements.startDate && form.elements.startDate.value) || '');
+            const endDate = String((form.elements.endDate && form.elements.endDate.value) || '');
+            if (!startDate || !endDate) {
+                this.showToast('⚠️ ' + this._t('subscriptionBackfillNeedDates', '请选择开始日期和结束日期'));
+                return;
+            }
+            submitting = true;
+            const saveButton = form.querySelector('[type="submit"]');
+            if (saveButton) { saveButton.disabled = true; saveButton.setAttribute('aria-busy', 'true'); }
+            try {
+                await this.backfillSubscriptionPeriod(id, {
+                    startDate: startDate,
+                    endDate: endDate,
+                    amount: form.elements.amount.value,
+                });
+                this.showToast('✓ ' + this._t('subscriptionBackfillSuccess', '历史订阅已添加'));
+                close();
+                this.closeProductCard();
+                this.openFormalProductCard(id, host);
+            } catch (error) {
+                submitting = false;
+                if (saveButton) { saveButton.disabled = false; saveButton.setAttribute('aria-busy', 'false'); }
+                this.showToast('⚠️ ' + (error && error.message ? error.message : 'backfill failed'));
+            }
+        };
+        host.appendChild(mask);
+        window.addEventListener('keydown', onKeydown, KEYDOWN_CAPTURE_OPTS);
+        return mask;
+    }
+
+    /**
      * v2.6.8（续订周期可编辑）：单期订阅周期日期编辑 sheet。
      *   - 结构与 openWishlistPriceSheet / openRenewSheet 同款液态玻璃小 sheet
      *     （am-edit-sheet-mask.am-workflow-sheet-mask > am-edit-sheet.am-form-shell），
      *     host 解析与续费 sheet 一致（preferredHost 优先 → 与详情卡同 host 同 stacking context）；
      *   - 两个日期行（开始日期 / 到期日）均用 am-datepicker-cell + hidden input，
-     *     预填该期当前起止；保存走 updateSubscriptionPeriod 域方法（void-and-replace +
-     *     全量重叠校验，失败 throw → toast，输入保留）；
+     *     预填该期当前起止；金额行为可编辑输入（v3.0.0，预填该期付款金额，留空不动金额）；
+     *     保存走 updateSubscriptionPeriod 域方法（void-and-replace +
+     *     全量重叠校验，金额变更同事务 void-and-replace 付款；失败 throw → toast，输入保留）；
      *   - 成功：toast 后关闭 sheet，closeProductCard + openFormalProductCard(id, host)
      *     原 host 重开详情卡，使到期日 / 订阅历程立即反映新日期。
      */
@@ -15581,14 +15812,16 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
         const host = preferredHost || this._productCardHost || this.dockElement || this._modalContainer || this._pluginOverlayRoot || document.body;
         const defaultStartDate = period.startDate || todayISO();
         const defaultEndDate = period.endDate || defaultStartDate;
-        // 金额行仅展示该期关联付款（只读上下文，改金额走「编辑设置」/价格修正入口）。
+        // v3.0.0：金额行改为可编辑输入（与日期同事务保存，void-and-replace 该期付款）；
+        // 预填该期关联付款金额（major）。留空保存 = 不动金额。
+        const currency = asset.currency || 'CNY';
         const payEvent = period.paymentEventId == null ? null
             : (this._financialEvents || []).find(event => event && event.id === period.paymentEventId && !event.voidedAt);
-        const amountText = payEvent && Number.isSafeInteger(payEvent.amountMinor)
-            ? formatAmountMinor(payEvent.amountMinor, asset.currency || 'CNY')
-            : this._t('subscriptionPeriodNoPayment', '无付款记录');
+        const defaultAmountMajor = payEvent && Number.isSafeInteger(payEvent.amountMinor)
+            ? minorToMajorString(payEvent.amountMinor, currency)
+            : '';
         const mask = document.createElement('div'); mask.className = 'am-edit-sheet-mask am-workflow-sheet-mask';
-        mask.innerHTML = `<div class="am-edit-sheet am-form-shell am-period-edit-sheet"><div class="am-edit-sheet__grabber"></div><header class="am-edit-sheet__header am-form-shell__header"><button type="button" class="am-edit-sheet__close" data-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2 class="am-edit-sheet__title">${escapeHtml(this._t('subscriptionPeriodEditTitle', '编辑订阅周期'))}</h2><span class="am-form-shell__header-spacer"></span></header><form data-period-form data-form><div class="am-edit-sheet__body am-form-shell__body"><div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldStartDate', '开始日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="startDate" data-am-shortcuts="today"><input type="hidden" name="startDate" value="${escapeHtml(defaultStartDate)}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(defaultStartDate || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('productDetailExpiryDate', '到期日'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="endDate" data-am-shortcuts="today"><input type="hidden" name="endDate" value="${escapeHtml(defaultEndDate)}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(defaultEndDate || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('renewFieldAmount', '金额'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--static">${escapeHtml(amountText)}</span></div></div></div><p class="am-product-hint">${escapeHtml(this._t('subscriptionPeriodEditHint', '日期写错了可以直接改；和相邻周期不允许重叠，保存时会自动校验。'))}</p></div><footer class="am-form-shell__footer"><button type="submit" class="am-form-shell__save" data-save>${escapeHtml(this._t('btnSave', '保存'))}<span class="am-form-shell__save-spinner"></span></button></footer></form></div>`;
+        mask.innerHTML = `<div class="am-edit-sheet am-form-shell am-period-edit-sheet"><div class="am-edit-sheet__grabber"></div><header class="am-edit-sheet__header am-form-shell__header"><button type="button" class="am-edit-sheet__close" data-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2 class="am-edit-sheet__title">${escapeHtml(this._t('subscriptionPeriodEditTitle', '编辑订阅周期'))}</h2><span class="am-form-shell__header-spacer"></span></header><form data-period-form data-form><div class="am-edit-sheet__body am-form-shell__body"><div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldStartDate', '开始日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="startDate" data-am-shortcuts="today"><input type="hidden" name="startDate" value="${escapeHtml(defaultStartDate)}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(defaultStartDate || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('productDetailExpiryDate', '到期日'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="endDate" data-am-shortcuts="today"><input type="hidden" name="endDate" value="${escapeHtml(defaultEndDate)}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(defaultEndDate || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('renewFieldAmount', '金额'))}</span><input class="am-fpc1-row__value" type="number" name="amount" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(defaultAmountMajor)}"></div></div></div><p class="am-product-hint">${escapeHtml(this._t('subscriptionPeriodEditHint', '日期或金额写错了可以直接改；和相邻周期不允许重叠，保存时会自动校验。'))}</p></div><footer class="am-form-shell__footer"><button type="submit" class="am-form-shell__save" data-save>${escapeHtml(this._t('btnSave', '保存'))}<span class="am-form-shell__save-spinner"></span></button></footer></form></div>`;
         const isTopmostPluginSheet = () => {
             if (!mask.parentNode) return false;
             const overlays = mask.parentNode.querySelectorAll(':scope > .am-edit-sheet-mask, :scope > .am-product-card-mask');
@@ -15630,6 +15863,8 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
                     periodId: periodId,
                     startDate: form.elements.startDate.value,
                     endDate: form.elements.endDate.value,
+                    // v3.0.0：金额与日期同事务保存（留空 = 不动金额）。
+                    amount: form.elements.amount ? form.elements.amount.value : '',
                 });
                 this.showToast('✓ ' + this._t('subscriptionPeriodEditSuccess', '订阅周期已更新'));
                 close();

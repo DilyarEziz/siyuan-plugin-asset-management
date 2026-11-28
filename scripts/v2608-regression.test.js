@@ -6,10 +6,11 @@
  *      getFormalExpiryOn / projectFormalAsset.expiryOn / getFormalNextImportantDate 同步；
  *      无未来周期时保持当期 endDate 旧口径不变。
  *   2. 列表卡：renewedAhead 徽章保持「已续订」；详情卡到期日行显示最新周期 endDate。
- *   3. 订阅历程逐期操作：每期渲染「编辑」；「删除」仅渲染在最新一期且共 ≥2 期时。
+ *   3. 订阅历程逐期操作：每期渲染「编辑」；共 ≥2 期时每期渲染「删除」（v3.0.0 起任意一期可删，
+ *      原口径仅最新一期）；区标题常驻「添加历史记录」入口（v3.0.0）。
  *   4. updateSubscriptionPeriod：改起止日期 void-and-replace；与相邻周期重叠 throw 回滚。
- *   5. deleteSubscriptionPeriod：删最新一期 + 同事务作废其付款（净成本回退）；
- *      拒绝删非最新一期；仅剩一期时拒绝删除；opLog type 'subscription-period-delete'
+ *   5. deleteSubscriptionPeriod：删任意一期 + 同事务作废其付款（净成本回退）；
+ *      仅剩一期时拒绝删除；opLog type 'subscription-period-delete'
  *      通过存储校验（readFormalV2DomainSnapshot 不抛）。
  *   6. prepaid-delete 白名单补录：deleteFormalWorkflowRecord('prepaid') 不再因
  *      operationLogs[].type is invalid 失败（v2.6.3 起的潜在缺陷）。
@@ -126,9 +127,13 @@ function renewedAheadFixture() {
         assert.equal(editButtons.length, 2, 'every period row renders an edit button');
         assert.deepEqual(Array.from(editButtons).map(b => b.dataset.periodEdit).sort(), [PERIOD_A_ID, PERIOD_B_ID].sort());
         const deleteButtons = card.querySelectorAll('[data-period-delete]');
-        assert.equal(deleteButtons.length, 1, 'only the latest period renders a delete button');
-        assert.equal(deleteButtons[0].dataset.periodDelete, PERIOD_B_ID, 'delete targets the latest period');
+        // v3.0.0：删除放开为任意一期——共 ≥2 期时每期都渲染删除按钮（原口径仅最新一期）。
+        assert.equal(deleteButtons.length, 2, 'every period renders a delete button when there are at least two');
+        assert.deepEqual(Array.from(deleteButtons).map(b => b.dataset.periodDelete).sort(), [PERIOD_A_ID, PERIOD_B_ID].sort(),
+            'delete buttons target each period');
         assert.match(card.innerHTML, /最新/, 'latest period is labeled');
+        assert.equal(card.querySelectorAll('[data-period-add]').length, 1,
+            'subscription history section renders the add-past-period entry (v3.0.0)');
     }
 
     // ---------- 4：updateSubscriptionPeriod 编辑 + 重叠回滚 ----------
@@ -179,18 +184,14 @@ function renewedAheadFixture() {
         plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
         plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
 
-        // 拒绝删非最新一期
-        await assert.rejects(() => plugin.deleteSubscriptionPeriod(SUB_ID, PERIOD_A_ID), /latest/,
-            'deleting a non-latest period is rejected');
-
-        // 删最新一期：周期移除 + 付款作废
-        await plugin.deleteSubscriptionPeriod(SUB_ID, PERIOD_B_ID);
+        // v3.0.0：任意一期可删——删非最新一期（A）同样成功
+        await plugin.deleteSubscriptionPeriod(SUB_ID, PERIOD_A_ID);
         const records = state['subscriptionPeriods.json'].records;
-        assert.equal(records.filter(r => !r.voidedAt).length, 1, 'latest period removed, earlier period kept');
-        const voidedPay = state['financialEvents.json'].events.find(e => e.id === PAY_B_ID);
+        assert.equal(records.filter(r => !r.voidedAt).length, 1, 'non-latest period removed, latest period kept');
+        const voidedPay = state['financialEvents.json'].events.find(e => e.id === PAY_A_ID);
         assert.ok(voidedPay.voidedAt, 'linked subscription payment is voided');
         assert.equal(voidedPay.replacesEventId, null, 'voided payment heals replacesEventId for the replacement chain');
-        const activePay = state['financialEvents.json'].events.find(e => e.id === PAY_A_ID);
+        const activePay = state['financialEvents.json'].events.find(e => e.id === PAY_B_ID);
         assert.ok(!activePay.voidedAt, 'other payments stay untouched');
         const opLog = state['operationLogs.json'].logs.find(l => l.type === 'subscription-period-delete');
         assert.ok(opLog, 'deletion writes a subscription-period-delete opLog');
@@ -201,15 +202,16 @@ function renewedAheadFixture() {
             'post-delete snapshot passes strict storage validation');
 
         // 仅剩一期 → 拒绝删除
-        await assert.rejects(() => plugin.deleteSubscriptionPeriod(SUB_ID, PERIOD_A_ID), /only subscription period/,
+        await assert.rejects(() => plugin.deleteSubscriptionPeriod(SUB_ID, PERIOD_B_ID), /only subscription period/,
             'deleting the only remaining period is rejected');
 
-        // 详情卡随之刷新：只剩一期 → 无删除按钮
+        // 详情卡随之刷新：只剩一期 → 无删除按钮，但「添加历史记录」入口常驻
         await plugin.openFormalProductCard(fixture.asset.id);
         const card = plugin._productCardHost && plugin._productCardHost.querySelector('.am-product-card-mask .am-product-card');
         assert.ok(card, 'detail card re-rendered after delete');
         assert.equal(card.querySelectorAll('[data-period-edit]').length, 1, 'remaining period still editable');
         assert.equal(card.querySelectorAll('[data-period-delete]').length, 0, 'single period has no delete button');
+        assert.equal(card.querySelectorAll('[data-period-add]').length, 1, 'add-past-period entry stays available');
     }
 
     // ---------- 6：prepaid-delete 白名单补录 ----------

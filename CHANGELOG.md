@@ -19,6 +19,12 @@
 - 同步时机：打开插件（强制刷新，顺带补写日期格标记）、数据变更防抖、跨天自动刷新、设置页手动「立即同步 / 修复索引」。
 - 内核适配（3.8.10 逐项实测）：建库走「插入数据库块 → 提取 av-id → 渲染初始化」链，独立行 `srcs [{isDetached: true, content: 资产名}]`，批量写格 `batchSetAttributeViewBlockAttrs`（itemID 新契约），载体块验活走 kramdown 直读规避 SQL 索引滞后（防重复建库）。新增 E2E 回归脚本 `scripts/database-index.e2e.test.js`：建库 / 独立行 / 写格 / 幂等 / 改名与品牌跟随 / 废列迁移 / 绑行迁移（锚块不受损）/ 行随资产走 / 自清理，真内核可重跑。
 
+**订阅历程可补录、可修改**
+
+- 新增：订阅历程支持补录历史订阅——订阅中断前或更早的订阅，现在可以把时间和金额记下来。产品卡「订阅历程」区新增常驻「添加历史记录」入口（任何订阅状态都可用，不再只在临期 / 过期时才有续订入口）：填开始日期、结束日期、金额即可，计费周期仅用于推算默认结束日。结束日期不能晚于今天（续订仍走原续订入口），不会改动当前计费计划、自动续费与订阅开始日期。
+- 数据一致：补录的金额记为订阅付款流水，报表与累计支出如实反映历史花费；同资产周期允许空档、不允许重叠，保存时自动校验。
+- 完善：历程管理补全——任意一期订阅周期都可以删除（保留至少一期）与修改金额（此前只能删 / 改最新一期），编辑周期时日期与金额一次保存。所有改动走审计留痕（void-and-replace），记入操作日志与生命周期事件。
+
 ### v2.7.0
 
 **备注支持笔记链接、买断/预付快速退役**
@@ -385,6 +391,12 @@
 - Data safety: resource cleanup protection is carried by the existing resource-reference index block (resource-index.js), unchanged. Zero migration, zero reset: settings normalize automatically on upgrade and the `indexAvId / indexCarrierBlockId / indexDbKeys / indexRowIds` keys round-trip through backups and imports (historical keys indexFormat / indexDatabaseEnabled are stripped automatically).
 - Sync timing: on plugin open (forced refresh, also backfilling date cell flags), debounced after data changes, automatic date-rollover refresh, and the manual "Sync now / Repair index" buttons in settings.
 - Kernel adaptation (verified item by item on 3.8.10): database creation via "insert database block → extract av-id → render init", detached rows via `srcs [{isDetached: true, content: name}]`, batch cell writes via `batchSetAttributeViewBlockAttrs` (new itemID contract), and carrier-block verification via kramdown direct read to dodge SQL indexing lag (prevents duplicate databases). A new E2E regression script `scripts/database-index.e2e.test.js` covers the full chain against a live kernel — creation / detached rows / cell writes / idempotency / rename & brand follow / legacy-column migration / bound-row migration (anchors untouched) / rows-follow-assets / self-cleanup.
+
+**Subscription history can be backfilled and edited**
+
+- New: backfill past subscriptions — subscriptions that were interrupted or started earlier can now be recorded with their dates and amounts. The "Subscription history" section of the product card gains an always-available "Add past period" entry (previously the renew entry only showed up near expiry or after expiry): enter the start date, end date and amount; the billing cycle only pre-computes the default end date. The end date cannot be later than today (renewals keep using the renew entry), and the current billing plan, auto-renew and subscription start date are never changed.
+- Data consistency: backfilled amounts are recorded as subscription payments, so reports and cumulative spend reflect the historical cost; periods of the same asset may have gaps but never overlap — validated on save.
+- Improved: history management — any period can now be deleted (at least one must remain) and have its amount corrected (previously only the latest period could), and editing a period saves dates and amount together. Every change is audited (void-and-replace) in the operation log and lifecycle events.
 
 ### v2.7.0
 

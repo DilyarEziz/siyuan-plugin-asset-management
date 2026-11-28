@@ -24,6 +24,8 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 - Layout & polish: the database block sits right below the document header (header → database → text lines); the upgrade removes legacy daily-cost / remaining / expected-price / cover / detail columns automatically; date columns use a pure date format (00:00 suffix removed).
 - Architecture: detached-row projection, rows follow assets — deleting an anchor text line does not remove its row; deleting the asset does; Repair Index can rebuild everything. The database is a rebuildable projection — the plugin's source of truth stays the independent JSON storage; user-added columns / views / filters are never touched and the primary-key column name stays yours to rename.
 - Data safety: resource cleanup protection is carried by the resource-reference index block, unchanged. Zero migration, zero reset; new settings keys round-trip through backups.
+- Backfillable subscription history: interrupted or earlier subscriptions can now be recorded with their dates and amounts — the "Subscription history" section of the product card offers an always-available "Add past period" entry; the end date cannot be later than today, and the current billing plan and start date stay unchanged.
+- Complete history management: any period can be deleted (at least one must remain) and have its amount corrected, and editing a period saves dates and amount together, all audit-logged.
 
 ### v2.7.0
 
