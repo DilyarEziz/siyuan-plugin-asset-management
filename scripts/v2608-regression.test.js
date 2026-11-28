@@ -6,8 +6,8 @@
  *      getFormalExpiryOn / projectFormalAsset.expiryOn / getFormalNextImportantDate 同步；
  *      无未来周期时保持当期 endDate 旧口径不变。
  *   2. 列表卡：renewedAhead 徽章保持「已续订」；详情卡到期日行显示最新周期 endDate。
- *   3. 订阅历程逐期操作：每期渲染「编辑」；共 ≥2 期时每期渲染「删除」（v3.0.0 起任意一期可删，
- *      原口径仅最新一期）；区标题常驻「添加历史记录」入口（v3.0.0）。
+ *   3. 订阅历程逐期操作：每期一个「•••」菜单（v3.0.0 收纳编辑 / 删除）；共 ≥2 期时菜单提供删除
+ *      （v3.0.0 起任意一期可删，原口径仅最新一期）；时间轴底部「添加历史记录」入口（v3.0.0）。
  *   4. updateSubscriptionPeriod：改起止日期 void-and-replace；与相邻周期重叠 throw 回滚。
  *   5. deleteSubscriptionPeriod：删任意一期 + 同事务作废其付款（净成本回退）；
  *      仅剩一期时拒绝删除；opLog type 'subscription-period-delete'
@@ -123,14 +123,16 @@ function renewedAheadFixture() {
         assert.ok(card, 'subscription detail card rendered');
         assert.ok(card.innerHTML.indexOf(fixture.periodB.endDate) >= 0,
             'detail card expiry row shows the renewed end date');
-        const editButtons = card.querySelectorAll('[data-period-edit]');
-        assert.equal(editButtons.length, 2, 'every period row renders an edit button');
-        assert.deepEqual(Array.from(editButtons).map(b => b.dataset.periodEdit).sort(), [PERIOD_A_ID, PERIOD_B_ID].sort());
-        const deleteButtons = card.querySelectorAll('[data-period-delete]');
-        // v3.0.0：删除放开为任意一期——共 ≥2 期时每期都渲染删除按钮（原口径仅最新一期）。
-        assert.equal(deleteButtons.length, 2, 'every period renders a delete button when there are at least two');
-        assert.deepEqual(Array.from(deleteButtons).map(b => b.dataset.periodDelete).sort(), [PERIOD_A_ID, PERIOD_B_ID].sort(),
-            'delete buttons target each period');
+        // v3.0.0：逐期操作收进「•••」菜单——每期一个触发器，行内不再有编辑 / 删除按钮；
+        // 删除放开为任意一期：共 ≥2 期时菜单同时提供编辑与删除（原口径仅最新一期可删）。
+        const menuButtons = card.querySelectorAll('[data-period-menu]');
+        assert.equal(menuButtons.length, 2, 'every period row renders a ••• menu trigger');
+        assert.deepEqual(Array.from(menuButtons).map(b => b.dataset.periodMenu).sort(), [PERIOD_A_ID, PERIOD_B_ID].sort(),
+            'menu triggers target each period');
+        assert.equal(card.querySelectorAll('[data-period-edit], [data-period-delete]').length, 0, 'inline edit / delete buttons are gone');
+        const menuItems = plugin._subscriptionPeriodMenuItems(fixture.asset, fixture.periodA, plugin._productCardHost);
+        assert.deepEqual(menuItems.map(item => item.key), ['edit', 'delete'], 'with two periods the menu offers edit and delete');
+        assert.equal(menuItems[1].danger, true, 'delete is flagged as a dangerous menu item');
         assert.match(card.innerHTML, /最新/, 'latest period is labeled');
         assert.equal(card.querySelectorAll('[data-period-add]').length, 1,
             'subscription history section renders the add-past-period entry (v3.0.0)');
@@ -209,8 +211,10 @@ function renewedAheadFixture() {
         await plugin.openFormalProductCard(fixture.asset.id);
         const card = plugin._productCardHost && plugin._productCardHost.querySelector('.am-product-card-mask .am-product-card');
         assert.ok(card, 'detail card re-rendered after delete');
-        assert.equal(card.querySelectorAll('[data-period-edit]').length, 1, 'remaining period still editable');
-        assert.equal(card.querySelectorAll('[data-period-delete]').length, 0, 'single period has no delete button');
+        assert.equal(card.querySelectorAll('[data-period-menu]').length, 1, 'the remaining period keeps its ••• menu');
+        const remaining = plugin._subscriptionPeriods.find(r => r.assetId === SUB_ID && !r.voidedAt);
+        assert.deepEqual(plugin._subscriptionPeriodMenuItems(fixture.asset, remaining, plugin._productCardHost).map(item => item.key),
+            ['edit'], 'a single period offers no delete action');
         assert.equal(card.querySelectorAll('[data-period-add]').length, 1, 'add-past-period entry stays available');
     }
 

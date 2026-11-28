@@ -21,12 +21,17 @@
  *         不传 periodId 保持「最新一期」原口径
  *     C-3 updateSubscriptionPeriod 金额与日期同事务（付款 void-and-replace + 周期重指）；
  *         不传 / 传空金额不动付款（原行为）
+ *     C-4 编辑过的周期仍可删除（作废前身记录可引用已作废付款——存储校验回归）
  *   U. UI / 工具
  *     U-0 subtractBillingCycle（周期逆运算 + 不重叠性质）
  *     U-1 补录 sheet 结构 + 智能默认值（最早一期之前的那一期，上限今天）
  *     U-2 编辑周期 sheet 边界规则：相连一侧锁定，无相邻一侧不限
  *     U-3 中间相连周期两侧锁定 / 空档内可调 / 空档标注 / 底部添加入口
  *     U-4 日期选择器可选范围（范围外置灰、越界翻页禁用）
+ *     U-4b 日期选择器不可选区间（既有周期覆盖的日期置灰；范围现读）
+ *     U-5 补录 sheet：一期整体落在同一段空档（结束日实时钳制到后一期前一天）
+ *     U-6 编辑周期 sheet：开始 / 结束互为约束
+ *     U-7 「•••」菜单：编辑打开对应周期的 sheet；删除先确认再执行并重开卡片
  *
  * 走 production 路径：*_commitAssetAuditMutation -> storage.mutateFormalAssetDomain
  * （含 assertFormalDomainSnapshot 严格校验）。
@@ -292,6 +297,27 @@ const domainFingerprint = state => JSON.stringify([
             'post-edit snapshot passes strict storage validation');
     }
 
+    // ---------- C-4：编辑过的周期仍可删除（用户实测回归） ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin, state } = await harnessWithFixture(fixture);
+        // 先只改 A 的日期（金额未变 → 不换付款）：作废的前身记录与现存记录共用 PAY_A。
+        const newStart = dateKeyOffset(-39);
+        await plugin.updateSubscriptionPeriod(SUB_ID, { periodId: PERIOD_A_ID, startDate: newStart, endDate: dateKeyOffset(5) });
+        const activeA = activePeriods(state).find(r => r.startDate === newStart);
+        assert.equal(state['subscriptionPeriods.json'].records.find(r => r.id === PERIOD_A_ID).paymentEventId, PAY_A_ID,
+            'the voided predecessor keeps the original payment reference');
+        assert.equal(activeA.paymentEventId, PAY_A_ID, 'a date-only edit shares the payment with the voided predecessor');
+        // 再删除 A：v3.0.0 首版在此抛
+        // [formal-storage] subscriptionPeriods[i].paymentEventId references no compatible financial event
+        await plugin.deleteSubscriptionPeriod(SUB_ID, activeA.id);
+        assert.deepEqual(activePeriods(state).map(r => r.id), [PERIOD_B_ID], 'an edited period can still be deleted');
+        assert.ok(state['financialEvents.json'].events.find(e => e.id === PAY_A_ID).voidedAt, 'its payment is voided');
+        const snapshot = await plugin.storage.readFormalV2DomainSnapshot();
+        assert.equal(snapshot.subscriptionPeriods.records.filter(r => !r.voidedAt).length, 1,
+            'post-delete snapshot passes storage validation (voided predecessor may reference the voided payment)');
+    }
+
     // ---------- U-0：subtractBillingCycle（补录默认值的周期逆运算） ----------
     {
         assert.equal(subtractBillingCycle('2026-10-19', 'monthly'), '2026-09-19');
@@ -334,10 +360,18 @@ const domainFingerprint = state => JSON.stringify([
         assert.equal(backfillForm.querySelector('[name="amount"]').value, minorToMajorString(3000, 'CNY'),
             'backfill amount defaults to the earliest payment amount');
         const today = dateKeyOffset(0);
-        assert.equal(backfillForm.querySelector('[data-am-datepicker="startDate"]').getAttribute('data-am-max'), today,
-            'backfill start date cannot be later than today');
-        assert.equal(backfillForm.querySelector('[data-am-datepicker="endDate"]').getAttribute('data-am-max'), today,
-            'backfill end date cannot be later than today');
+        const startCell = backfillForm.querySelector('[data-am-datepicker="startDate"]');
+        const endCell = backfillForm.querySelector('[data-am-datepicker="endDate"]');
+        assert.equal(startCell.getAttribute('data-am-max'), today, 'backfill start date cannot be later than today');
+        // 结束日上限 = 开始日所在空档的上界（默认开始日在最早一期之前 → 最早一期开始日的前一天），且不超过今天。
+        assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-41),
+            'backfill end date is capped by the free window of the start date');
+        assert.equal(endCell.getAttribute('data-am-min'), expectedStart, 'backfill end date cannot precede the start date');
+        const blocked = startCell.getAttribute('data-am-block');
+        for (const period of [fixture.periodA, fixture.periodB]) {
+            assert.ok(blocked.includes(period.startDate + '~' + period.endDate), 'days covered by existing periods are blocked: ' + period.id);
+        }
+        assert.ok(endCell.getAttribute('data-am-block') === blocked, 'both pickers block the same existing periods');
         backfillMask.remove();
     }
 
@@ -443,10 +477,14 @@ const domainFingerprint = state => JSON.stringify([
         assert.equal((card.innerHTML.match(/停用 \d+ 天/g) || []).length, 1, 'connected periods produce no gap label');
         const addButton = card.querySelector('[data-period-add]');
         assert.ok(addButton, 'add-past-period entry is rendered');
-        assert.ok(addButton.closest('.am-product-timeline__add'), 'add-past-period entry sits at the bottom of the timeline');
-        assert.equal(card.querySelectorAll('.am-subscription-history__header').length, 0,
-            'the header button is gone (entry moved to the timeline bottom)');
-        assert.equal(card.querySelectorAll('[data-period-delete]').length, 4, 'every period renders a delete button');
+        const addRow = addButton.closest('.am-product-timeline__item--add');
+        assert.ok(addRow, 'add-past-period entry is the continuation node of the timeline');
+        const timeline = card.querySelector('.am-product-timeline');
+        assert.equal(timeline.lastElementChild, addRow, 'the continuation node is the last element of the timeline');
+        assert.equal(card.querySelectorAll('.am-subscription-history__header').length, 0, 'no header button');
+        assert.equal(card.querySelectorAll('[data-period-menu]').length, 4, 'every period renders a ••• menu trigger');
+        assert.equal(card.querySelectorAll('[data-period-edit], [data-period-delete]').length, 0, 'no inline edit / delete buttons');
+        assert.equal(card.querySelectorAll('.am-product-timeline__gap-badge').length, 1, 'the gap is rendered as a badge');
         void before;
     }
 
@@ -503,6 +541,159 @@ const domainFingerprint = state => JSON.stringify([
         assert.ok(panel2.querySelector('[data-dp-next]').hasAttribute('disabled'), 'a range ending in the displayed month blocks navigating forward');
         panel2.remove();
         root2.remove();
+    }
+
+    // ---------- U-4b：日期选择器「不可选区间」——既有周期覆盖的日期置灰 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin } = await harnessWithFixture(fixture);
+        const doc = global.document;
+        const openPanel = (attrs, value) => {
+            const leftover = doc.querySelector('[data-datepicker-panel]');
+            if (leftover) leftover.remove();
+            const root = doc.createElement('span');
+            root.setAttribute('data-am-datepicker', 'd');
+            Object.keys(attrs).forEach(key => root.setAttribute(key, attrs[key]));
+            root.innerHTML = '<input type="hidden" name="d" value="' + value + '"><button type="button" data-am-date-trigger></button>';
+            doc.body.appendChild(root);
+            let clickHandler = null;
+            Object.defineProperty(root.querySelector('[data-am-date-trigger]'), 'onclick', {
+                set(fn) { clickHandler = fn; }, get() { return clickHandler; }, configurable: true,
+            });
+            plugin._bindAmDatepickers(root.parentNode);
+            clickHandler({ preventDefault() {} });
+            const panel = doc.querySelector('[data-datepicker-panel]');
+            return { panel, root };
+        };
+        // 2026-06-10 ~ 06-20（含首尾 11 天）被既有周期占用 → 不可选，其余 19 天可选。
+        const { panel, root } = openPanel({ 'data-am-block': '2026-06-10~2026-06-20' }, '2026-06-01');
+        assert.equal(doc.querySelectorAll('[data-datepicker-panel]').length, 1, 'exactly one panel is open');
+        const pickable = Array.from(panel.querySelectorAll('[data-dp-day]')).map(b => b.getAttribute('data-dp-day'));
+        assert.equal(pickable.length, 19, 'days covered by an existing period (11 days) are not pickable');
+        assert.ok(pickable.every(iso => iso < '2026-06-10' || iso > '2026-06-20'), 'pickable days avoid the blocked interval');
+        assert.equal(panel.querySelectorAll('.am-datepicker__cell.is-disabled').length, 11, 'blocked days are rendered disabled');
+        // 范围现读：改 data-am-block 后重新打开面板立即生效（无需重新绑定）。
+        // 触发器是开关语义：先点一次收起，改属性后再点一次重开。
+        root.setAttribute('data-am-block', '2026-06-01~2026-06-15');
+        root.querySelector('[data-am-date-trigger]').onclick({ preventDefault() {} });
+        assert.equal(doc.querySelector('[data-datepicker-panel]'), null, 'clicking the trigger again closes the panel');
+        root.querySelector('[data-am-date-trigger]').onclick({ preventDefault() {} });
+        const panel2 = doc.querySelector('[data-datepicker-panel]');
+        const pickable2 = Array.from(panel2.querySelectorAll('[data-dp-day]')).map(b => b.getAttribute('data-dp-day'));
+        assert.equal(pickable2.length, 15, 'the blocked interval is re-read on every open');
+        assert.ok(pickable2.every(iso => iso > '2026-06-15'), 'after tightening the attribute only later days remain');
+        panel2.remove();
+        root.remove();
+    }
+
+    // ---------- U-5：补录 sheet——一期必须整体落在同一段空档里 ----------
+    {
+        const startA = dateKeyOffset(-400), endA = dateKeyOffset(-371);
+        const startB = dateKeyOffset(-370), endB = dateKeyOffset(-340);
+        const startC = dateKeyOffset(-339), endC = dateKeyOffset(-309);
+        const startD = dateKeyOffset(-270), endD = dateKeyOffset(-240);   // C 与 D 之间空档 -308 .. -271
+        const PERIOD_C_ID = 'e3100000-0000-4000-8000-000000000003';
+        const PERIOD_D_ID = 'e3100000-0000-4000-8000-000000000004';
+        const PAY_C_ID = 'e4100000-0000-4000-8000-000000000003';
+        const PAY_D_ID = 'e4100000-0000-4000-8000-000000000004';
+        const asset = subscriptionAsset();
+        const payments = [payment(PAY_A_ID, startA, 3000), payment(PAY_B_ID, startB, 3000), payment(PAY_C_ID, startC, 3000), payment(PAY_D_ID, startD, 3000)];
+        const periods = [
+            period(PERIOD_A_ID, startA, endA, PAY_A_ID), period(PERIOD_B_ID, startB, endB, PAY_B_ID),
+            period(PERIOD_C_ID, startC, endC, PAY_C_ID), period(PERIOD_D_ID, startD, endD, PAY_D_ID),
+        ];
+        const { plugin } = createHarness([asset]);
+        await plugin.storage.mutateFormalV2AssetDomain(() => ({ change: { financialEvents: payments, subscriptionPeriods: periods } }));
+        plugin._financialEvents = payments.slice();
+        plugin._subscriptionPeriods = periods.slice();
+        plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
+        plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
+        plugin._formalDomainStateSnapshot.assets = [asset];
+
+        const mask = plugin.openSubscriptionBackfillSheet(SUB_ID);
+        const form = mask.querySelector('form[data-backfill-form]');
+        const startInput = form.querySelector('input[name="startDate"]');
+        const endInput = form.querySelector('input[name="endDate"]');
+        const endCell = form.querySelector('[data-am-datepicker="endDate"]');
+        const pick = (input, value) => { input.value = value; input.dispatchEvent(new global.window.Event('change', { bubbles: true })); };
+
+        // 默认：最早一期之前的那一期 → 结束日上限 = A 开始日的前一天。
+        assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-401), 'default window is capped by the earliest period');
+
+        // 把开始日选进 C 与 D 之间的空档 → 结束日自动推算并钳制到 D 开始日的前一天，上限同步收紧。
+        pick(startInput, dateKeyOffset(-305));
+        assert.equal(endInput.value, dateKeyOffset(-271), 'end date is clamped to the next period start - 1');
+        assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-271), 'end picker cannot cross into the next period');
+        assert.equal(endCell.getAttribute('data-am-min'), dateKeyOffset(-305), 'end picker cannot precede the start date');
+        const trigger = form.querySelector('[data-am-datepicker="endDate"] [data-am-date-trigger]');
+        assert.equal(trigger.textContent, dateKeyOffset(-271), 'the end date trigger reflects the clamped value');
+
+        // 手动把结束日改到空档内另一天 → 上限不变、下界跟随开始日。
+        pick(endInput, dateKeyOffset(-280));
+        assert.equal(endCell.getAttribute('data-am-max'), dateKeyOffset(-271), 'manual end date keeps the window ceiling');
+        mask.remove();
+    }
+
+    // ---------- U-6：编辑周期 sheet——开始 / 结束互为约束 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const only = { asset: fixture.asset, payA: fixture.payA, periodA: fixture.periodA };
+        const { plugin } = createHarness([only.asset]);
+        await plugin.storage.mutateFormalV2AssetDomain(() => ({ change: { financialEvents: [only.payA], subscriptionPeriods: [only.periodA] } }));
+        plugin._financialEvents = [only.payA];
+        plugin._subscriptionPeriods = [only.periodA];
+        plugin._formalDomainStateSnapshot.financialEvents = plugin._financialEvents;
+        plugin._formalDomainStateSnapshot.subscriptionPeriods = plugin._subscriptionPeriods;
+        plugin._formalDomainStateSnapshot.assets = [only.asset];
+
+        const mask = plugin.openSubscriptionPeriodSheet(SUB_ID, PERIOD_A_ID);
+        const form = mask.querySelector('form[data-period-form]');
+        const startCell = form.querySelector('[data-am-datepicker="startDate"]');
+        const endCell = form.querySelector('[data-am-datepicker="endDate"]');
+        assert.ok(startCell && endCell, 'the only period has both dates adjustable');
+        assert.equal(startCell.getAttribute('data-am-max'), fixture.periodA.endDate, 'start is capped by the current end date');
+        assert.equal(endCell.getAttribute('data-am-min'), fixture.periodA.startDate, 'end is floored by the current start date');
+        const pick = (name, value) => {
+            const input = form.querySelector('input[name="' + name + '"]');
+            input.value = value;
+            input.dispatchEvent(new global.window.Event('change', { bubbles: true }));
+        };
+        pick('endDate', dateKeyOffset(-30));
+        assert.equal(startCell.getAttribute('data-am-max'), dateKeyOffset(-30), 'moving the end earlier tightens the start cap');
+        pick('startDate', dateKeyOffset(-35));
+        assert.equal(endCell.getAttribute('data-am-min'), dateKeyOffset(-35), 'moving the start later raises the end floor');
+        mask.remove();
+    }
+
+    // ---------- U-7：「•••」菜单——编辑 / 删除流程 ----------
+    {
+        const fixture = twoPeriodFixture();
+        const { plugin, state } = await harnessWithFixture(fixture);
+        const calls = [];
+        plugin.showToast = message => calls.push('toast ' + message);
+        plugin.closeProductCard = () => calls.push('close-card');
+        plugin.openFormalProductCard = id => calls.push('open-card ' + id);
+        let confirmOptions = null;
+        plugin._openScopedConfirm = (_host, options) => { confirmOptions = options; };
+
+        const items = plugin._subscriptionPeriodMenuItems(fixture.asset, fixture.periodB, null);
+        assert.deepEqual(items.map(item => item.key), ['edit', 'delete'], 'two periods → edit and delete');
+        assert.equal(items[1].danger, true, 'delete is the dangerous item');
+
+        items[0].click();
+        const sheet = global.document.querySelector('form[data-period-form]');
+        assert.ok(sheet, 'the edit item opens the period edit sheet');
+        assert.equal(sheet.querySelector('input[name="startDate"]').value, fixture.periodB.startDate, 'the sheet is bound to the chosen period');
+        sheet.closest('.am-edit-sheet-mask').remove();
+
+        items[1].click();
+        assert.ok(confirmOptions, 'the delete item asks for confirmation first');
+        assert.match(confirmOptions.title, /删除/, 'confirmation title names the action');
+        assert.deepEqual(activePeriods(state).map(r => r.id), [PERIOD_A_ID, PERIOD_B_ID], 'nothing is deleted before confirming');
+        await confirmOptions.onConfirm();
+        assert.deepEqual(activePeriods(state).map(r => r.id), [PERIOD_A_ID], 'confirming deletes the chosen period');
+        assert.ok(state['financialEvents.json'].events.find(e => e.id === PAY_B_ID).voidedAt, 'its payment is voided');
+        assert.deepEqual(calls, ['toast ✓ 订阅周期已删除', 'close-card', 'open-card ' + SUB_ID], 'success toast then the card is reopened');
     }
 
     console.log('[v300-subscription-backfill] passed');

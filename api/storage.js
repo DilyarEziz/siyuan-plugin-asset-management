@@ -887,7 +887,11 @@ function assertFormalDomainSnapshot(snapshot) {
     };
     sidecars.maintenance.forEach((record, index) => assertFinancialLink(record, 'financialEventId', FINANCIAL_EVENT_TYPE.MAINTENANCE, 'maintenance[' + index + ']'));
     sidecars.subscriptionPeriods.forEach((record, index) => {
-        if (record.paymentEventId == null) return;
+        // v3.0.0：已 void 的周期记录不再要求其付款未 void。删除周期会作废该期付款，而此期
+        // 经编辑留下的 void 前身记录仍引用这笔付款（审计历史应原样保留）——此前一律校验，
+        // 导致「编辑过的周期再删除」必然落盘失败。引用完整性只对有效周期有意义
+        // （金额投影 / 报表 / 时间轴只读有效周期）。
+        if (record.paymentEventId == null || record.voidedAt) return;
         const event = financialById.get(record.paymentEventId);
         if (!event || event.assetId !== record.assetId
             || event.eventType !== FINANCIAL_EVENT_TYPE.SUBSCRIPTION_PAYMENT || event.direction !== 'outflow'

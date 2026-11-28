@@ -6555,6 +6555,12 @@
 .am-dropdown--item .am-dropdown__item:active {
     transform: scale(0.98);
 }
+/* v3.0.0：菜单危险项（如订阅历程「删除本期」）。 */
+.am-dropdown__item--danger { color: #d64545; }
+.am-dropdown__item--danger:hover, .am-dropdown__item--danger:focus { background: rgba(214, 69, 69, 0.10); color: #d64545; }
+[data-theme-mode="dark"] .am-dropdown__item--danger, .b3-theme-dark .am-dropdown__item--danger { color: #ff9a9a; }
+[data-theme-mode="dark"] .am-dropdown__item--danger:hover, .b3-theme-dark .am-dropdown__item--danger:hover,
+[data-theme-mode="dark"] .am-dropdown__item--danger:focus, .b3-theme-dark .am-dropdown__item--danger:focus { background: rgba(255, 138, 138, 0.12); color: #ff9a9a; }
 
 /* 暗色模式 */
 .b3-theme-dark .am-dropdown,
@@ -13591,41 +13597,96 @@
 .am-product-timeline__item:last-child::before { display: none; }
 .am-product-timeline__dot { position: relative; z-index: 1; flex: 0 0 auto; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--b3-theme-primary, #3575f3); }
 .am-product-timeline__main { flex: 1 1 auto; min-width: 0; }
-.am-product-timeline__range { font-size: 14px; color: var(--b3-theme-on-background); }
-.am-product-timeline__meta { display: flex; align-items: center; gap: 8px; margin-top: 2px; flex-wrap: wrap; }
-.am-product-timeline__kind { font-size: 12px; color: var(--b3-text-color-secondary); }
-.am-product-timeline__amount { font-size: 12px; color: var(--b3-text-color-secondary); }
-/* v2.6.8：订阅历程逐期操作——「最新」徽章 + 编辑 / 删除小按钮（v3.0.0 起共 ≥2 期时每期可删） */
-.am-product-timeline__latest { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--b3-theme-primary, #3575f3); background: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 10%, transparent); vertical-align: 1px; }
-.am-product-timeline__actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
-.am-product-timeline__action { padding: 2px 8px; border: 1px solid var(--b3-border-color); border-radius: 8px; background: transparent; color: var(--b3-theme-on-background); font-size: 12px; line-height: 1.4; cursor: pointer; transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease; }
-.am-product-timeline__action:hover { background: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 10%, transparent); color: var(--b3-theme-primary, #3575f3); border-color: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 40%, transparent); }
-.am-product-timeline__action--danger:hover { background: rgba(214, 69, 69, 0.10); color: #d64545; border-color: rgba(214, 69, 69, 0.45); }
-[data-theme-mode="dark"] .am-product-timeline__action--danger:hover, .b3-theme-dark .am-product-timeline__action--danger:hover { background: rgba(255, 138, 138, 0.12); color: #ff9a9a; border-color: rgba(255, 154, 154, 0.45); }
+.am-product-timeline__range { font-size: 14px; color: var(--b3-theme-on-background); font-variant-numeric: tabular-nums; }
+.am-product-timeline__meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.am-product-timeline__kind { padding: 1px 7px; border-radius: 6px; font-size: 11px; line-height: 1.5; color: var(--b3-text-color-secondary); background: var(--b3-theme-surface-lighter, var(--b3-theme-background)); }
+.am-product-timeline__amount { font-size: 13px; font-weight: 600; color: var(--b3-theme-on-background); font-variant-numeric: tabular-nums; }
+/* v2.6.8：订阅历程逐期操作；v3.0.0 重做视觉——「最新」徽章、行头「•••」菜单（编辑 / 删除收入其中，
+   行内只留日期区间与「类型 · 金额」）、空档虚线胶囊标注、时间轴底部「添加历史记录」延续节点。 */
+.am-product-timeline__latest { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--b3-theme-primary, #3575f3); background: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 10%, transparent); }
+.am-product-timeline__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.am-product-timeline__menu {
+    flex: 0 0 auto;
+    min-width: 28px;
+    height: 24px;
+    margin-left: auto;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--b3-text-color-secondary);
+    font-size: 12px;
+    line-height: 1;
+    letter-spacing: 1px;
+    cursor: pointer;
+    opacity: 0.5;
+    transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.am-product-timeline__menu:hover,
+.am-product-timeline__menu[aria-expanded="true"] { opacity: 1; background: var(--b3-list-hover); color: var(--b3-theme-on-background); }
 
-/* v3.0.0：订阅历程时间轴——空档标注「停用 N 天」+ 底部「添加历史记录」小按钮。
-   历史记录加在更早（更靠下）的位置，入口放在时间轴末尾并右对齐，与逐期操作同列。 */
+/* 空档：竖线在这一段改虚线，右侧嵌一枚虚线胶囊标注「停用 N 天」。
+   虚线从上一期底边接到下一期圆点（下一期自身的竖线从 12px 处才开始）。 */
 .am-product-timeline__gap {
     position: relative;
-    margin: -8px 0 6px 19px; /* 左缩进对齐时间轴正文列（圆点 9px + 间距 10px） */
-    font-size: 11px;
-    color: var(--b3-text-color-secondary);
+    display: flex;
+    align-items: center;
+    min-height: 26px;
+    margin: 0 0 0 19px; /* 左缩进对齐时间轴正文列（圆点 9px + 间距 10px） */
 }
-/* 空档处时间轴竖线改虚线：视觉上「断开」。 */
 .am-product-timeline__gap::before {
     content: '';
     position: absolute;
-    left: -15px;
+    left: -15px; /* 回到竖线所在列（4px 处） */
     top: 0;
-    bottom: 0;
+    bottom: -5px;
     border-left: 1px dashed var(--b3-border-color);
 }
-.am-product-timeline__add { display: flex; justify-content: flex-end; margin-top: 10px; }
-.am-product-timeline__add-btn {
-    border-style: dashed;
-    color: var(--b3-theme-primary, #3575f3);
-    border-color: color-mix(in srgb, var(--b3-theme-primary, #3575f3) 40%, transparent);
+.am-product-timeline__gap-badge {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px dashed color-mix(in srgb, var(--b3-theme-on-surface, #8a8a8a) 34%, transparent);
+    color: var(--b3-text-color-secondary);
+    font-size: 11px;
+    line-height: 1.5;
 }
+
+/* 底部延续节点：「+ 添加历史记录」——历史记录加在更早（更靠下）的位置，入口就放在时间轴的末端。 */
+.am-product-timeline__item.am-product-timeline__item--add { align-items: center; gap: 10px; padding: 4px 0 0 0; }
+.am-product-timeline__item.am-product-timeline__item--add::before { display: block; top: -6px; bottom: auto; height: 12px; }
+.am-product-timeline--empty .am-product-timeline__item--add::before { display: none; }
+.am-product-timeline__plus {
+    position: relative;
+    z-index: 1;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    margin-left: -4.5px; /* 圆心对齐竖线（竖线在 4.5px 处） */
+    border-radius: 50%;
+    border: 1px dashed var(--b3-border-color);
+    background: var(--b3-theme-background);
+    color: var(--b3-text-color-secondary);
+    font-size: 13px;
+    line-height: 1;
+}
+.am-product-timeline__add-btn {
+    padding: 2px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--b3-text-color-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    transition: color 0.12s ease, background 0.12s ease;
+}
+.am-product-timeline__add-btn:hover { color: var(--b3-theme-primary, #3575f3); background: var(--b3-list-hover); }
 /* v3.0.0：编辑周期 sheet——锁定日期行的标注（与上一期 / 下一期相连，不可调整）。 */
 .am-period-lock { margin-left: 8px; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: var(--b3-text-color-secondary); background: var(--b3-theme-surface-lighter, var(--b3-theme-background)); }
 

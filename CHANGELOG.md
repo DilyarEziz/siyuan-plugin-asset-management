@@ -22,7 +22,9 @@
 **订阅历程可补录、可修改**
 
 - 新增：订阅历程支持补录历史订阅——订阅中断前或更早的订阅，现在可以把时间和金额记下来。时间轴底部的「添加历史记录」入口任何订阅状态都可用（不再只在临期 / 过期时才有续订入口）：默认预填最早一期之前的那一期（按计费周期往前推）与最早一期的金额，核对日期金额后保存即可。结束日期不能晚于今天（续订仍走原续订入口），不会改动当前计费计划、自动续费与订阅开始日期。
-- 体验：周期日期按「边界」管理，冲突在界面上不可能发生——与相邻周期相连的一侧锁定并标注原因；一侧有空档时只能在空档范围内调整（日期选择器自动置灰范围外的日期）；最早一期的开始、最晚一期的结束总是可调；金额任何一期都可改。相邻周期之间的空档在时间轴上标注「停用 N 天」，中断一目了然。校验失败提示友好文案，不再出现原始记录下标。
+- 体验：周期日期按「边界」管理，冲突在界面上不可能发生——与相邻周期相连的一侧锁定并标注原因；一侧有空档时只能在空档范围内调整（日期选择器自动置灰不可选的日期，开始与结束互为约束）；最早一期的开始、最晚一期的结束总是可调；金额任何一期都可改。补录时既有周期覆盖的日期全部置灰，结束日限制在开始日所在的空档内，选好才提示「周期重叠」的情况不再出现。校验失败提示友好文案，不再出现原始记录下标。
+- 视觉：订阅历程时间轴重做——每期的编辑 / 删除收进「•••」菜单，行内只留日期区间与「类型 · 金额」；相邻周期之间的空档以虚线胶囊标注「停用 N 天」，中断一目了然；「添加历史记录」是时间轴底部的延续节点。
+- 修复：编辑过的周期无法删除（提示 paymentEventId references no compatible financial event）——删除会作废该期付款，而编辑留下的作废前身记录仍引用这笔付款，触发了过严的存储校验（v2.6.8 起的潜在缺陷，放开任意期删除后暴露）。现在已作废的周期记录可引用已作废的付款。
 - 数据一致：补录的金额记为订阅付款流水，报表与累计支出如实反映历史花费；同资产周期允许空档、不允许重叠，保存时自动校验。
 - 完善：历程管理补全——任意一期订阅周期都可以删除（保留至少一期）与修改金额（此前只能删 / 改最新一期），编辑周期时日期与金额一次保存。所有改动走审计留痕（void-and-replace），记入操作日志与生命周期事件。
 
@@ -396,7 +398,9 @@
 **Subscription history can be backfilled and edited**
 
 - New: backfill past subscriptions — subscriptions that were interrupted or started earlier can now be recorded with their dates and amounts. The "Add past period" entry at the bottom of the subscription timeline is always available (previously the renew entry only showed up near expiry or after expiry): it pre-fills the period right before the earliest known one (one billing cycle back) together with the earliest payment amount, so you usually just confirm. The end date cannot be later than today (renewals keep using the renew entry), and the current billing plan, auto-renew and subscription start date are never changed.
-- Experience: period dates are managed as boundaries, so conflicts cannot happen in the UI — a side connected to an adjacent period is locked with the reason shown; a side next to a gap can only move within the gap (the date picker greys out out-of-range days); the earliest period's start and the latest period's end are always adjustable; the amount is editable on every period. Gaps between periods are labelled "Inactive for N days" on the timeline. Validation failures show friendly messages instead of raw record indexes.
+- Experience: period dates are managed as boundaries, so conflicts cannot happen in the UI — a side connected to an adjacent period is locked with the reason shown; a side next to a gap can only move within the gap (the date picker greys out unpickable days and the two dates constrain each other); the earliest period's start and the latest period's end are always adjustable; the amount is editable on every period. When backfilling, days covered by existing periods are greyed out and the end date is held inside the start date's gap, so the "overlaps an existing period" message no longer appears after picking. Validation failures show friendly messages instead of raw record indexes.
+- Visual: the subscription timeline was redesigned — edit / delete for each period live in a "•••" menu, leaving only the date range and "type · amount" on the row; gaps between periods are labelled with a dashed "Inactive for N days" pill; "Add past period" is the continuation node at the bottom of the timeline.
+- Fixed: an edited period could not be deleted ("paymentEventId references no compatible financial event") — deleting voids the period's payment while the voided predecessor left by the edit still references it, which tripped an over-strict storage check (a latent defect since v2.6.8, exposed once any period became deletable). Voided period records may now reference a voided payment.
 - Data consistency: backfilled amounts are recorded as subscription payments, so reports and cumulative spend reflect the historical cost; periods of the same asset may have gaps but never overlap — validated on save.
 - Improved: history management — any period can now be deleted (at least one must remain) and have its amount corrected (previously only the latest period could), and editing a period saves dates and amount together. Every change is audited (void-and-replace) in the operation log and lifecycle events.
 
