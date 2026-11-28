@@ -4530,6 +4530,8 @@ async deleteFormalWorkflowRecord(id, mode, recordId) {
     /** v1.6.0：在到期条下方弹出小窗列出清单；行点击闭包打开产品卡（popover 挂在 body，
      *  不在 dock 委托范围，故行/关闭按钮用闭包直接绑定）。外部点击 / Esc / resize 自动关闭。 */
     _openHomeExpiryPopover(anchor) {
+        // v3.0.0：再点同一个锚点 = 收起（此前关了又开，点原位永远收不回）。
+        if (anchor && this._homeExpiryPop && this._homeExpiryAnchor === anchor) { this._closeHomeExpiryPopover(); return; }
         this._closeHomeExpiryPopover();
         const list = this._getExpiringSoonList();
         if (!list.length || !anchor) return;
@@ -4563,7 +4565,7 @@ async deleteFormalWorkflowRecord(id, mode, recordId) {
             document.removeEventListener('keydown', onKey, true);
             window.removeEventListener('resize', onResize);
             if (pop.parentNode) pop.parentNode.removeChild(pop);
-            if (this._homeExpiryPop === pop) this._homeExpiryPop = null;
+            if (this._homeExpiryPop === pop) { this._homeExpiryPop = null; this._homeExpiryAnchor = null; }
             if (this._homeExpiryPopClose === close) this._homeExpiryPopClose = null;
         };
         const onDoc = (ev) => { if (pop.contains(ev.target) || (anchor && anchor.contains(ev.target))) return; close(); };
@@ -4579,6 +4581,7 @@ async deleteFormalWorkflowRecord(id, mode, recordId) {
         document.addEventListener('keydown', onKey, true);
         window.addEventListener('resize', onResize);
         this._homeExpiryPop = pop;
+        this._homeExpiryAnchor = anchor;
         this._homeExpiryPopClose = close;
     }
 
@@ -4592,6 +4595,7 @@ async deleteFormalWorkflowRecord(id, mode, recordId) {
         }
         this._homeExpiryPopClose = null;
         this._homeExpiryPop = null;
+        this._homeExpiryAnchor = null;
     }
 
     /** 首页顶部条：仅保留标题、搜索和视图切换。 */
@@ -7356,6 +7360,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             this._tagColorPickerCloseFn = null;
             fn();
         }
+        this._tagColorPickerAnchor = null;
     }
 
     /**
@@ -7424,6 +7429,11 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const self = this;
         const pickerTitleText = pickerTitle || this._t('tagColorPickerTitle', '标签颜色');
         if (!tag || !anchor) return;
+        // v3.0.0：再点同一个锚点 = 收起（此前关了又开，点原位永远收不回）。
+        if (typeof this._tagColorPickerCloseFn === 'function' && this._tagColorPickerAnchor === anchor) {
+            this._closeTagColorPicker();
+            return;
+        }
         this._closeTagColorPicker();
         let customColors = [];
         try {
@@ -7499,7 +7509,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         };
         const close = () => {
             if (!panel) return;
-            if (self._tagColorPickerCloseFn === close) self._tagColorPickerCloseFn = null;
+            if (self._tagColorPickerCloseFn === close) { self._tagColorPickerCloseFn = null; self._tagColorPickerAnchor = null; }
             document.removeEventListener('mousedown', onDocMouseDown, true);
             document.removeEventListener('keydown', onDocKeydown, true);
             document.removeEventListener('scroll', reposition, true);
@@ -7613,6 +7623,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         document.addEventListener('scroll', reposition, true);
         window.addEventListener('resize', reposition);
         self._tagColorPickerCloseFn = close;
+        self._tagColorPickerAnchor = anchor;
     }
 
     /**
@@ -11467,6 +11478,8 @@ closeProductCard() {
     _openItemMenu(target, items, options) {
         const opts = options || {};
         if (!target || !document.body) return;
+        // v3.0.0：再点同一个触发器 = 收起（此前关了又开，点原位永远收不回）。
+        if (this._itemMenu && this._itemMenu.trigger === target) { this._closeItemMenu(); return; }
         this._closeItemMenu();
 
         const rect = target.getBoundingClientRect();
@@ -11529,8 +11542,13 @@ closeProductCard() {
      */
     _openPickerMenu(target, items, id) {
         if (!this.dockElement) return;
-        // 先移除已存在的 dropdown
+        // 先移除已存在的 dropdown；v3.0.0：再点同一个触发器 = 收起（此前关了又开，点原位永远收不回）。
         const existing = this.dockElement.querySelector(".am-dropdown");
+        if (existing && this._pickerMenuTrigger === target) {
+            existing.remove();
+            this._pickerMenuTrigger = null;
+            return;
+        }
         if (existing) existing.remove();
 
         const rect = target.getBoundingClientRect();
@@ -11585,22 +11603,23 @@ closeProductCard() {
         });
 
         this.dockElement.appendChild(dropdown);
+        this._pickerMenuTrigger = target;
 
+        const dismiss = () => {
+            dropdown.remove();
+            if (this._pickerMenuTrigger === target) this._pickerMenuTrigger = null;
+            document.removeEventListener("keydown", escHandler);
+            document.removeEventListener("mousedown", outsideHandler);
+        };
         // ESC 关闭
         const escHandler = (e) => {
-            if (e.key === "Escape" && dropdown.parentNode) {
-                dropdown.remove();
-                document.removeEventListener("keydown", escHandler);
-                document.removeEventListener("mousedown", outsideHandler);
-            }
+            if (e.key === "Escape" && dropdown.parentNode) dismiss();
         };
         // 点击其他位置关闭
+        // v3.0.0：判定用 contains——触发器有子元素时点在子元素上也算「点在触发器上」，
+        // 否则 mousedown 先把它当外部收起、click 又重新打开，点原位永远收不回。
         const outsideHandler = (e) => {
-            if (!dropdown.contains(e.target) && e.target !== target) {
-                dropdown.remove();
-                document.removeEventListener("keydown", escHandler);
-                document.removeEventListener("mousedown", outsideHandler);
-            }
+            if (!dropdown.contains(e.target) && !(target && target.contains(e.target))) dismiss();
         };
         // 下一帧再绑 outside（避免立刻触发）
         setTimeout(() => {
@@ -14566,6 +14585,32 @@ if (uploadInput) uploadInput.onchange = async () => {
         };
     }
 
+    /**
+     * v3.0.0：资产表单内的下拉浮层（标签 / 品牌 / 购买渠道）外部点击收起。
+     * 由表单 mask 的 mousedown 捕获阶段调用（面板内部的 mousedown 会被 stopPropagation 拦掉，
+     * 捕获阶段仍能先命中）。判定规则：
+     *   - 点在某个面板内 → 不处理（面板内是正常操作）；
+     *   - 点在某个触发器上 → 不处理（触发器由自身的 onclick 切换开合：再点同一个位置即收起）；
+     *   - 其余任何位置（表单空白、别的浮层的触发器）→ 收起所有开着的面板，
+     *     保证同一时刻最多只有一个面板打开。
+     * 独立成具名方法便于回归测试直接验证判定（自动化环境不支持捕获阶段监听）。
+     */
+    _closeAssetFormPopoversOnOutside(event, mask) {
+        const target = event && event.target;
+        if (!target || !mask || typeof mask.querySelectorAll !== 'function') return;
+        const roots = [];
+        const tagRoot = mask.querySelector('[data-tag-popover]');
+        if (tagRoot) roots.push(tagRoot);
+        mask.querySelectorAll('[data-dimension-popover]').forEach(root => roots.push(root));
+        roots.forEach(root => {
+            const panel = root.querySelector('[data-tag-popover-panel], [data-dimension-popover-panel]');
+            if (!panel || panel.hidden) return;
+            const trigger = root.querySelector('[data-tag-popover-trigger], [data-dimension-popover-trigger]');
+            if (panel.contains(target) || (trigger && trigger.contains(target))) return;
+            panel.hidden = true;
+        });
+    }
+
     openFormalAssetSheet(kind, options) {
 const opts = options || {}; const existing = opts.asset || null; const sourceWish = opts.wishlistSource || null;
         // v2.4.1（种草不支持自定义图片修复）：编辑种草资产改走专属种草 sheet。通用表单保存的
@@ -14935,7 +14980,8 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                         if (optsBox) optsBox.appendChild(opt);
                         setSelectedTagIds(next);
                     };
-                    trigger.onclick = event => { event.preventDefault(); panel.hidden = false; };
+                    // v3.0.0：再点同一个触发器 = 收起（此前只开不关，点原位永远收不回）。
+                    trigger.onclick = event => { event.preventDefault(); panel.hidden = !panel.hidden; };
                     trigger.addEventListener('mousedown', event => event.stopPropagation());
                     panel.addEventListener('mousedown', event => event.stopPropagation());
                     tagRoot.addEventListener('mousedown', event => event.stopPropagation());
@@ -15011,7 +15057,8 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                         if (optsBox) optsBox.appendChild(opt);
                         setSelectedDimension(tempId);
                     };
-                    dimensionTrigger.onclick = event => { event.preventDefault(); dimensionPanel.hidden = false; };
+                    // v3.0.0：再点同一个触发器 = 收起（此前只开不关，点原位永远收不回）。
+                    dimensionTrigger.onclick = event => { event.preventDefault(); dimensionPanel.hidden = !dimensionPanel.hidden; };
                     dimensionTrigger.addEventListener('mousedown', event => event.stopPropagation());
                     dimensionPanel.addEventListener('mousedown', event => event.stopPropagation());
                     dimensionRoot.addEventListener('mousedown', event => event.stopPropagation());
@@ -15027,18 +15074,11 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                     if (dimensionNewAdd) dimensionNewAdd.onclick = event => { event.preventDefault(); event.stopPropagation(); commitDimensionNew(); };
                     if (dimensionNewInput) dimensionNewInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commitDimensionNew(); } });
                 });
-                // v2.6.5 实测反馈：品牌 / 渠道 popover 点击面板外部时自动收起（与标签 popover 同构）。
-                // 用捕获阶段监听：面板内部 mousedown 已被 stopPropagation，捕获仍能先命中，
-                // 借 contains 判断保证「点本面板内（含输入框）不关、点另一个 popover 或外部则收起」。
-                mask.addEventListener('mousedown', event => {
-                    mask.querySelectorAll('[data-dimension-popover]').forEach(dimensionRoot => {
-                        const panel = dimensionRoot.querySelector('[data-dimension-popover-panel]');
-                        if (!panel || panel.hidden) return;
-                        const trigger = dimensionRoot.querySelector('[data-dimension-popover-trigger]');
-                        if (panel.contains(event.target) || (trigger && trigger.contains(event.target))) return;
-                        panel.hidden = true;
-                    });
-                }, true);
+                // v2.6.5 实测反馈：品牌 / 渠道 popover 点击面板外部时自动收起。
+                // v3.0.0：标签 popover 并入同一条判定（此前标签单独挂在冒泡阶段，会被本行与其它下拉的
+                // stopPropagation 拦掉：点品牌 / 渠道的触发器时标签面板不收起，两个面板同时打开）。
+                // 用捕获阶段监听：面板内部 mousedown 已被 stopPropagation，捕获仍能先命中。
+                mask.addEventListener('mousedown', event => this._closeAssetFormPopoversOnOutside(event, mask), true);
                 const formElement = mask.querySelector('form');
                 // Disable browser constraint bubbles; validation is rendered by the plugin.
                 formElement.noValidate = true;
@@ -15296,7 +15336,6 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                         this.showToast('⚠️ ' + error.message);
                     }
                 };
-                mask.addEventListener('mousedown', event => { const panel = mask.querySelector('[data-tag-popover-panel]'); if (!panel || panel.hidden) return; const root = mask.querySelector('[data-tag-popover]'); const trigger = root ? root.querySelector('[data-tag-popover-trigger]') : null; if (panel.contains(event.target) || (trigger && trigger.contains(event.target))) return; panel.hidden = true; });
                 updateCoverPicker();
             }
             const kindBody = mask.querySelector('[data-kind-body]');
