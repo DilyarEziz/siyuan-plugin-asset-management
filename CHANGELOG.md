@@ -6,31 +6,33 @@
 
 ### v3.0.0
 
-**索引文档升级为思源数据库（排序 / 筛选 / 分组 / 画廊一步到位）**
+**索引文档升级为思源数据库**
 
-- 新增：索引数据库常驻展示（无任何开关）——索引文档顶部常驻思源原生数据库「资产管理索引」（表格 + 画廊双视图），每个资产一行（独立行），只写固定稳定属性列：状态、类型、购入日期、到期日期、退役日期、币种、标签、品牌、途径、详情深链，排序、筛选、分组、自定义视图全部交给思源原生能力。日均 / 剩余这类随时间与流水漂移的计算列，以及期望价 / 封面 / 详情（文本行与产品卡已承载）均不入库——数据库定位为纯展示投影。
-- 主键即资产名，「详情」列直达产品卡：主键列只显示资产名称短文本（绑定行内核强制「主键格 = 绑定块内容」，完整长文本行与短主键不可兼得，故为独立行）。「详情」列 = 文本行「打开详情」同款 siyuan:// 深链，内核原生可点击（桌面 / 移动 / 画廊通用），固定紧跟主键（第 2 列）——浏览表格时点一下就进插件看全量信息；旧库详情列在别处的自动位移到位，格值同步重写。双链 / 块引用 / 点击直达全链路零破坏。
-- 文本行不变：经典长格式文本行（名称 ｜ 状态·类型 ｜ 日均 ｜ 日期 ｜ #标签 ｜ 打开详情）永远保持 v2.7 语义，承担笔记块引用 / 点击直达 / 相关笔记的双链锚点层；与数据库常开并存，跨设备新旧版本写出的锚点格式一致，不会互相改写。
-- 动态更新：插件内改任何字段（改名、品牌 A→B、日期、状态……）都经防抖投影同步逐格 diff 写入数据库——改名不换行（行 ↔ 资产映射持久化，按 assetId 对账），主键格与结构化列自动跟随；第二轮同步零写入（幂等）。
-- 文档布局与观感：数据库块自动置于文档头提示之下（提示 → 数据库 → 文本行）；升级同步会按引擎记录的 keyID 自动移除历史版本的日均 / 剩余 / 期望价 / 封面 / 详情遗留列（不碰用户自加的列）；日期列统一为纯日期格式（含单元格标记，彻底去掉 00:00 尾巴）。
-- 架构：独立行投影，行随资产走——数据库如实反映插件主数据（删锚点文本行不影响数据库行，删资产才移除行；修复索引可重建一切）。数据库只是投影：插件主数据仍为独立 JSON（事件溯源），可随时全量重建；用户自加的列、视图、筛选、排序一概不碰，主键列名可自行改名（插件永不覆写列名）。
-- 无缝迁移：首轮同步自动把历史版本的绑定行迁移为独立行（按行 ID 移除 + 重建，E2E 断言保证锚块文本行毫发无损），你的 19 行现有库升级后自动变成「主键 = 资产名」的干净形态。
-- 数据安全：资源清理保护由现有资源引用索引块（resource-index.js）独立承担，机制不变。零迁移零重置：升级后设置自动归一，新增 `indexAvId / indexCarrierBlockId / indexDbKeys / indexRowIds` 键随备份 / 导入往返（历史键 indexFormat / indexDatabaseEnabled 自动剥除）。
-- 同步时机：打开插件（强制刷新，顺带补写日期格标记）、数据变更防抖、跨天自动刷新、设置页手动「立即同步 / 修复索引」。
-- 内核适配（3.8.10 逐项实测）：建库走「插入数据库块 → 提取 av-id → 渲染初始化」链，独立行 `srcs [{isDetached: true, content: 资产名}]`，批量写格 `batchSetAttributeViewBlockAttrs`（itemID 新契约），载体块验活走 kramdown 直读规避 SQL 索引滞后（防重复建库）。新增 E2E 回归脚本 `scripts/database-index.e2e.test.js`：建库 / 独立行 / 写格 / 幂等 / 改名与品牌跟随 / 废列迁移 / 绑行迁移（锚块不受损）/ 行随资产走 / 自清理，真内核可重跑。
+- 新增：索引数据库。索引文档顶部现在有一张思源原生数据库「资产管理索引」，提供表格和画廊两个视图，每个资产一行。列为资产的固定信息：状态、类型、购入日期、到期日期、退役日期、币种、标签、品牌、购买途径。排序、筛选、分组和自建视图都使用思源自带的功能。日均、剩余这类每天都会变化的数值不放进数据库，仍在插件面板和文本行里查看。
+- 一键进入插件：主键列只显示资产名；紧跟其后的「详情」列是可点击的链接，点一下直接打开该资产的产品卡，在表格和画廊视图里都能点。
+- 自动更新：在插件里修改名称、品牌、日期、状态等信息后，数据库会随后自动更新；改名不会产生重复行。
+- 文本行完整保留：文档里原有的文本行、笔记里已有的块引用与双链、「相关笔记」都不受影响。思源的数据库行不能被块引用，所以双链仍然落在文本行上。
+- 设置页：笔记索引一页补充了「为什么文本行需要保留」的说明；数据页「导出 Markdown」的结果框高度调小，一屏可见。
 
 **订阅历程可补录、可修改**
 
-- 新增：订阅历程支持补录历史订阅——订阅中断前或更早的订阅，现在可以把时间和金额记下来。时间轴上每一段没有周期覆盖的时间都有自己的入口（不再只在临期 / 过期时才有续订入口）：两期之间的空档徽标「停用 N 天 · 补录」直接在这段空档里补，时间轴底部的「添加历史记录」补更早的一期。默认预填紧挨后一期之前的那一期与相邻一期的金额，核对后保存即可；日期只能在所选区间内挑选。补录的结束日期不能晚于今天，不会改动当前计费计划与自动续费。
-- 一致性：订阅的开始日期跟随订阅历程——补录了更早的一期、在时间轴改了最早一期或删除了最早一期之后，开始日期同步为最早一期的开始日，产品卡的「开始日期 / 陪伴」、编辑表单、列表与报表保持一致（此前开始日期停在最初建资产时填的那天，与订阅历程对不上）。订阅尚未开始（最早一期在今天之后）或没有周期记录时不动。升级后首次加载会自动对账一次：存量订阅的开始日期若与订阅历程不一致，静默对齐到最早一期并逐资产记入操作日志。编辑表单对多期订阅给出摘要说明：开始日期对应最早一期、到期日对应最新一期，逐期编辑在产品卡的订阅历程中进行。
-- 补全：最新一期结束之后到现在的那段时间此前没有任何入口——订阅显示已停订 / 待续订时，时间轴顶部增加「停用 / 待续订 N 天 · 续订」，直接续订补上（当前这一期的结束日可以在今天之后）。
-- 体验：周期日期按「边界」管理，冲突在界面上不可能发生——与相邻周期相连的一侧锁定并标注原因；一侧有空档时只能在空档范围内调整（日期选择器自动置灰不可选的日期，开始与结束互为约束）；最早一期的开始、最晚一期的结束总是可调；金额任何一期都可改。补录只能落在所选区间内（日期选择器的范围就是该区间），选好才提示「周期重叠」的情况不再出现；金额未填或填 0、结束日期晚于今天等校验失败都提示友好文案，不再出现原始记录下标。连续补录 / 编辑多期后，详情卡保留滚动位置重开。
-- 视觉：订阅历程时间轴重做——每期的编辑 / 删除收进「•••」菜单，行内只留日期区间与「类型 · 金额」；相邻周期之间的空档以虚线胶囊标注「停用 N 天」，中断一目了然；「添加历史记录」是时间轴底部的延续节点。
-- 修复：编辑过的周期无法删除（提示 paymentEventId references no compatible financial event）——删除会作废该期付款，而编辑留下的作废前身记录仍引用这笔付款，触发了过严的存储校验（v2.6.8 起的潜在缺陷，放开任意期删除后暴露）。现在已作废的周期记录可引用已作废的付款；报表模块里的同一份重复校验同步放宽，否则删除后面板顶部会报「正式报表数据不可用」。
-- 数据一致：补录的金额记为订阅付款流水，报表与累计支出如实反映历史花费；同资产周期允许空档、不允许重叠，保存时自动校验。
-- 完善：历程管理补全——任意一期订阅周期都可以删除（保留至少一期）与修改金额（此前只能删 / 改最新一期），编辑周期时日期与金额一次保存。所有改动走审计留痕（void-and-replace），记入操作日志与生命周期事件。
-- 修复：表单里的下拉（标签 / 品牌 / 购买渠道）点开后再点同一个位置无法收起。触发器改为点击切换开合；外部点击收起统一为同一条判定——点在面板内或触发器上不处理，其余位置一律收起（此前标签面板的判定会被其它下拉拦掉，点品牌 / 渠道的触发器时两个面板会同时打开）。同类浮层（「•••」菜单、首页到期气泡、标签颜色选择器）一并统一为再点同一位置即收起。
-- 体验：订阅历程里补录 / 编辑 / 删除 / 续订保存后，详情卡原位换新，不再闪一下。此前保存会重建面板内容把卡片清掉，再带着入场动画重开，卡内「笔记关联」区还会先闪一下「正在查找」；现在保留滚动位置与已渲染的笔记关联区。从详情卡发起的续订，保存后卡片也保持打开（此前会直接消失）。
+- 新增：补录历史订阅。订阅中断过、或更早的订阅，现在可以把时间和金额补记进来。订阅历程里每一段没有记录的时间都有入口：
+  - 两期之间的空档显示「停用 N 天 · 补录」，点开就在这段空档里补；
+  - 时间轴底部的「添加历史记录」用来补更早的一期；
+  - 最新一期结束之后到现在没有记录时，顶部显示「停用 / 待续订 N 天 · 续订」，点开直接续订。
+- 省心的默认值：补录时会预先填好紧挨后一期之前的那一期和相邻一期的金额，核对后保存即可。日期只能在这段空档里选择，不会和已有的周期重叠；补录的结束日期不能晚于今天。
+- 开始日期跟随订阅历程：订阅的开始日期现在始终等于最早一期的开始日。补录了更早的一期、修改或删除了最早一期之后，产品卡上的开始日期与陪伴天数、编辑表单都会同步更新。升级后第一次打开插件时，已有的订阅会自动对齐一次，每处改动都记入操作日志。订阅尚未开始、或还没有任何周期记录时不做改动。
+- 编辑周期不再提示「周期重叠」：与前后两期相接的一侧不可修改，并标注「与上一期 / 下一期相连」；有空档的一侧只能在空档范围内调整，不能选的日期会直接置灰。最早一期的开始日期、最晚一期的结束日期总是可以修改。
+- 任意一期都能删除和改金额：此前只能删除、更正最新一期；现在每一期都可以删除（至少保留一期）和修改金额，编辑周期时日期与金额一次保存。所有改动都有记录，可在操作日志中查看。
+- 界面更清爽：每期的「编辑 / 删除」收进右侧「•••」菜单，行内只显示日期与金额；空档用虚线胶囊标出「停用 N 天」。编辑表单对多期订阅增加一行说明：开始日期对应最早一期，到期日对应最新一期，逐期修改请在产品卡的订阅历程中进行。
+
+**修复与体验**
+
+- 修复：编辑过的订阅周期无法删除（删除后面板还可能提示「正式报表数据不可用」）。
+- 修复：表单里的下拉（标签 / 品牌 / 购买渠道）点开后再点同一个位置无法收起；「•••」菜单、首页到期气泡、标签颜色选择器同样改为再点一次即收起。标签面板开着时去点品牌或购买渠道，不会再出现两个面板同时打开。
+- 体验：在订阅历程里补录、编辑、删除、续订保存后，产品卡直接更新内容，不再闪一下，滚动位置保持不变。从产品卡发起的续订，保存后卡片保持打开（此前会直接消失）。
+- 提示更清楚：金额没填、结束日期晚于今天等情况会给出明确的提示，不再显示内部的英文报错。
+- 升级提示：多设备使用时请把各设备的插件都升级到 3.0.0。补录订阅会写入旧版本无法识别的操作日志，旧版本读到后资产可能无法加载。
 
 ### v2.7.0
 
@@ -386,31 +388,33 @@
 
 ### v3.0.0
 
-**The index document becomes a real SiYuan database (sort / filter / group / gallery)**
+**The index document becomes a SiYuan database**
 
-- New: permanent index database (no toggles) — the native SiYuan database "Asset Management Index" lives at the top of the document (table + gallery views) with one row per asset (detached rows) and stable attribute columns only: status, type, acquired / expiry / retired dates, currency, tags, brand, channel, and a detail deep-link. Volatile computed columns (daily cost, remaining) as well as expected price, cover and detail links (already carried by the text lines and the product card) stay out of the database — it is a pure display projection.
-- Primary key = the asset name, "Details" leads to the product card: the primary-key column shows only the short asset name (bound rows force the primary cell to mirror the full block content, so a complete text line and a short primary key cannot coexist — hence detached rows). The "Details" column carries the same siyuan:// deep link as the text line's "open detail" — a native clickable link on every platform and view, pinned as the second column right after the primary key so a single click takes you from browsing the table into the plugin's full view; misplaced Details columns in existing databases are relocated automatically with cells rewritten. Note block references, click-through and related-notes aggregation keep working untouched.
-- Text lines unchanged: the classic long-format lines (name ｜ status · type ｜ daily cost ｜ dates ｜ #tags ｜ open detail) keep their v2.7 semantics forever and act as the backlink anchor layer. They run side by side with the database, so anchors written by old and new devices stay consistent.
-- Dynamic updates: any field you change in the plugin (rename, brand A→B, dates, status…) flows into the database via debounced projection sync with per-cell diff — renames never swap rows (the row ↔ asset mapping is persisted and reconciled by asset ID), the primary key and structured cells follow automatically, and a second sync writes zero cells (idempotent).
-- Layout & polish: the database block is placed right below the document header (header → database → text lines); the upgrade sync removes legacy daily-cost / remaining / expected-price / cover / detail columns by their recorded key IDs (never touching your own columns); date columns use a pure date format down to the cell flag, fully removing the 00:00 suffix.
-- Architecture: detached-row projection, rows follow assets — the database faithfully mirrors the plugin's data (deleting an anchor text line does not remove its row; deleting the asset does; Repair Index can rebuild everything). The database is a projection only: the plugin's source of truth remains the independent JSON storage (event-sourced). Columns, views, filters and sorts you add yourself are never touched, and the primary-key column name stays yours to rename (the plugin never rewrites column names).
-- Seamless migration: the first sync converts legacy bound rows into detached rows automatically (removed and recreated by row ID; the E2E suite asserts anchor text blocks survive untouched), so an existing database turns into the clean "primary key = asset name" form right after upgrade.
-- Data safety: resource cleanup protection is carried by the existing resource-reference index block (resource-index.js), unchanged. Zero migration, zero reset: settings normalize automatically on upgrade and the `indexAvId / indexCarrierBlockId / indexDbKeys / indexRowIds` keys round-trip through backups and imports (historical keys indexFormat / indexDatabaseEnabled are stripped automatically).
-- Sync timing: on plugin open (forced refresh, also backfilling date cell flags), debounced after data changes, automatic date-rollover refresh, and the manual "Sync now / Repair index" buttons in settings.
-- Kernel adaptation (verified item by item on 3.8.10): database creation via "insert database block → extract av-id → render init", detached rows via `srcs [{isDetached: true, content: name}]`, batch cell writes via `batchSetAttributeViewBlockAttrs` (new itemID contract), and carrier-block verification via kramdown direct read to dodge SQL indexing lag (prevents duplicate databases). A new E2E regression script `scripts/database-index.e2e.test.js` covers the full chain against a live kernel — creation / detached rows / cell writes / idempotency / rename & brand follow / legacy-column migration / bound-row migration (anchors untouched) / rows-follow-assets / self-cleanup.
+- New: index database. The index document now starts with a native SiYuan database called "Asset Management Index" with a table view and a gallery view, one row per asset. The columns hold each asset's fixed information: status, type, acquired date, expiry date, retirement date, currency, tags, brand and purchase channel. Sorting, filtering, grouping and your own views use SiYuan's built-in features. Values that change from day to day, such as daily cost and remaining balance, stay out of the database and remain available in the plugin panel and the text lines.
+- One click into the plugin: the primary-key column shows only the asset name, and the "Details" column right next to it is a clickable link that opens the product card — in both the table and the gallery view.
+- Automatic updates: after you change a name, brand, date or status in the plugin, the database follows on its own; renaming never creates duplicate rows.
+- Text lines are kept in full: the existing text lines in the document, block references and links already placed in your notes, and "Related notes" are all unaffected. SiYuan database rows cannot be referenced as blocks, so links still point at the text lines.
+- Settings: the Note Index page now explains why the text lines need to stay, and the result box of "Export Markdown" on the Data page is shorter so everything fits on one screen.
 
 **Subscription history can be backfilled and edited**
 
-- New: backfill past subscriptions — subscriptions that were interrupted or started earlier can now be recorded with their dates and amounts. Every stretch of uncovered time on the timeline has its own entry (previously the renew entry only showed up near expiry or after expiry): the "Inactive for N days · Backfill" badge in a gap between two periods backfills right there, and "Add past period" at the bottom of the timeline adds an earlier one. The period right before the following one is pre-filled together with the adjacent payment amount, so you usually just confirm; dates can only be picked inside the chosen stretch. A backfilled period cannot end after today, and the current billing plan and auto-renew setting are never changed.
-- Consistency: the subscription start date follows the subscription history — after backfilling an earlier period, editing the earliest period on the timeline or deleting it, the start date is synced to the earliest period's start, so the "Start date / Days together" rows on the product card, the edit form, lists and reports all agree (it used to stay on the date entered when the asset was first created and no longer matched the history). It is left alone while the subscription has not started yet (earliest period after today) or has no recorded periods. On the first load after upgrading, existing subscriptions whose start date no longer matches their history are aligned silently in one pass, each recorded in the operation log. The edit form shows a summary note for multi-period subscriptions: the start date is the earliest period and the expiry date is the latest one; edit individual periods from the subscription history on the product card.
-- Completed: the stretch after the latest period up to today had no entry at all — when a subscription shows as stopped / renewal pending, a "Inactive / pending for N days · Renew" row now sits at the top of the timeline to renew straight away (that period may end after today).
-- Experience: period dates are managed as boundaries, so conflicts cannot happen in the UI — a side connected to an adjacent period is locked with the reason shown; a side next to a gap can only move within the gap (the date picker greys out unpickable days and the two dates constrain each other); the earliest period's start and the latest period's end are always adjustable; the amount is editable on every period. Backfilling is held inside the chosen stretch (the date pickers' range is that stretch), so the "overlaps an existing period" message no longer appears after picking; a missing or zero amount, an end date after today and other validation failures all show friendly messages instead of raw record indexes. After backfilling or editing several periods in a row, the product card reopens at its previous scroll position.
-- Visual: the subscription timeline was redesigned — edit / delete for each period live in a "•••" menu, leaving only the date range and "type · amount" on the row; gaps between periods are labelled with a dashed "Inactive for N days" pill; "Add past period" is the continuation node at the bottom of the timeline.
-- Fixed: an edited period could not be deleted ("paymentEventId references no compatible financial event") — deleting voids the period's payment while the voided predecessor left by the edit still references it, which tripped an over-strict storage check (a latent defect since v2.6.8, exposed once any period became deletable). Voided period records may now reference a voided payment; the duplicate check in the report module was relaxed the same way, otherwise the dashboard showed "formal data unavailable" after a deletion.
-- Data consistency: backfilled amounts are recorded as subscription payments, so reports and cumulative spend reflect the historical cost; periods of the same asset may have gaps but never overlap — validated on save.
-- Improved: history management — any period can now be deleted (at least one must remain) and have its amount corrected (previously only the latest period could), and editing a period saves dates and amount together. Every change is audited (void-and-replace) in the operation log and lifecycle events.
-- Fixed: dropdowns in the asset form (tags / brand / channel) could not be collapsed by tapping the same trigger again. Triggers now toggle; outside-click dismissal is a single shared check — taps inside a panel or on a trigger are left alone, anything else closes every open panel (the tag panel's check used to be swallowed by other dropdowns, so tapping the brand / channel trigger left two panels open). The same tap-again-to-collapse behaviour is applied to the "•••" menu, the home expiry popover and the tag colour picker.
-- Polish: after saving a backfill, an edit, a deletion or a renewal from the subscription timeline, the product card refreshes in place instead of flashing. Saving used to rebuild the panel content (wiping the card) and reopen it with its entry animation while the "Related notes" section briefly showed its loading state; the scroll position and the already rendered related-notes section are now kept. A renewal started from the product card now leaves the card open (it used to disappear).
+- New: backfill past subscriptions. Subscriptions that were interrupted, or that started earlier, can now be recorded with their dates and amounts. Every stretch without a recorded period on the subscription history has its own entry:
+  - a gap between two periods shows "Inactive for N days · Backfill" and opens right there;
+  - "Add past period" at the bottom of the timeline adds an earlier period;
+  - when nothing is recorded between the latest period and today, a "Renew" entry appears at the top to renew straight away.
+- Helpful defaults: backfilling pre-fills the period right before the following one, together with the adjacent period's amount, so you usually just confirm. Dates can only be picked inside that stretch, so they never overlap an existing period; a backfilled period cannot end after today.
+- The start date follows the history: a subscription's start date now always equals the start of its earliest period. After you backfill an earlier period or edit or delete the earliest one, the start date and days-together on the product card and the edit form update accordingly. The first time the plugin opens after upgrading, existing subscriptions are aligned once and every change is written to the operation log. Nothing changes for subscriptions that have not started yet or have no recorded periods.
+- No more "period overlaps" messages when editing: a side that touches the previous or next period cannot be changed and is labelled accordingly; a side next to a gap can only move within that gap, and dates that cannot be picked are greyed out. The earliest period's start date and the latest period's end date can always be changed.
+- Delete and re-price any period: previously only the latest period could be deleted or corrected. Every period can now be deleted (at least one must remain) and have its amount changed, and editing a period saves the dates and the amount together. Every change is recorded in the operation log.
+- Cleaner interface: "Edit / Delete" for each period live in the "•••" menu on the right, leaving only the dates and the amount on the row; gaps are marked with a dashed "Inactive for N days" pill. For subscriptions with several periods the edit form shows a short note: the start date is the earliest period and the expiry date is the latest one; edit individual periods from the subscription history on the product card.
+
+**Fixes and polish**
+
+- Fixed: an edited subscription period could not be deleted (and the dashboard could then show "formal data unavailable").
+- Fixed: dropdowns in the asset form (tags / brand / channel) could not be collapsed by tapping the same spot again; the "•••" menu, the expiry popover on the home page and the tag colour picker now also collapse on a second tap. Opening the brand or channel dropdown while the tag panel is open no longer leaves two panels open.
+- Polish: after saving a backfill, an edit, a deletion or a renewal from the subscription history, the product card updates in place instead of flashing and keeps its scroll position. A renewal started from the product card now leaves the card open (it used to disappear).
+- Clearer messages: a missing amount, an end date after today and similar cases now show a plain-language message instead of an internal English error.
+- Upgrade note: if you use several devices, upgrade the plugin to 3.0.0 on all of them. Backfilled subscriptions write operation-log entries that older versions cannot read, and those versions may fail to load your assets.
 
 ### v2.7.0
 
