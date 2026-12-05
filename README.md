@@ -15,15 +15,23 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 
 ### v3.1.0
 
-**Product card: what happened at retirement**
+**Product cards redesigned**
 
-- New: retirement info. Once a physical, virtual or prepaid asset is retired, its product card gains a "Retired" section; active assets never show it. Three figures sit at the top: the retirement date, how long the asset was in service (in years and months, with the total number of days) and the final daily cost (net cost ÷ days in service).
-- Numbers stop moving after retirement: the daily cost of a retired asset now stops on the retirement date (it used to fall the longer the asset stayed retired). The product card and the home cards show the same figure, and the grey pill in the card header changes from daily cost to "N days in service".
+- One skeleton for every card: the header now holds only the cover, the name and the tags, and the name takes at most two lines (hover for the full name). Long names used to be squeezed into five or six lines by the price block, with English words broken in the middle.
+- Summary strip: three figures at the top of every product card, so the numbers that matter are visible at a glance and each appears only once.
+  - Active: purchase price (total paid for subscriptions; balance or remaining uses for prepaid) · daily or per-use cost · days owned;
+  - Retired: retirement date · time in service · final daily cost;
+  - Wishlist: expected price (with the change since the last update) · heartbeat · days wished for.
+- Progress bars wherever there is a ratio: the daily-cost goal (target ÷ current daily cost, turning green once reached), warranty (elapsed ÷ total), the current subscription period, and prepaid usage (orange once less than a fifth is left).
+- Leaner sections: the basics keep only things like type, brand, purchase channel, plan and merchant; the cost section only appears when net cost differs from the purchase price; a subscription's expiry becomes a status block (covered until / last period ended / ended on a date) with this period's cost and dates and the auto-renew switch; the "Permanent · no expiry" placeholder for licences becomes "Licence term: perpetual".
+
+**After retirement**
+
+- Numbers stop moving: the daily cost of a retired asset stops on the retirement date (it used to fall the longer the asset stayed retired), and the product card and the home cards show the same figure. Active-only content such as the cost goal is put away.
 - Physical: a sold item shows its sale price and retirement note; the daily-cost goal only appears while the asset is active.
 - Subscriptions: the card shows the expiry date and labels it "Mid-period" (already paid for) or "Ended". Tap "Still on / Off" to update the auto-renew record; while it is still on, the card reminds you to cancel with the provider. The subscription history is kept, without the "Renew" entry.
-- Perpetual licences: "Permanent · no expiry" no longer appears once retired.
 - Prepaid: when a balance or uses remain, the card says how much is left and that it has been kept. The charge / consume / refund / adjust buttons are hidden after retirement; "Prepaid Ledger" stays available for late entries such as refunds, and the expiry date is shown without a countdown.
-- New: "Reactivate", in the top-right corner of the section. Confirm and the asset is active again, with the card refreshing in place instead of closing. The entry in the home card's "•••" menu is unchanged.
+- "Reactivate" sits in the footer of a retired card. Confirm and the asset is active again, with the card refreshing in place. The entry in the home card's "•••" menu is unchanged.
 - Fixed: retired subscriptions and licences still showed "Active" on the product card, and retired assets still showed countdown badges such as "N days left" on the home cards. Both now read "Retired".
 
 **Matrix and list: every card in a row lines up**

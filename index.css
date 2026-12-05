@@ -15478,7 +15478,8 @@
 .b3-theme-dark .am-note-link-picker__row.is-active { background: rgba(255, 255, 255, 0.08); }
 
 /* ============================================================
- * v3.1.0：产品卡「退役」信息 · 矩阵视图模块位置统一 · 两列列表等高 · 卡内图标清理
+ * v3.1.0：产品卡 2.0（统一骨架 + 摘要条 + 进度条，退役信息随同）· 矩阵视图模块位置统一 ·
+ *         两列列表等高 · 卡内图标清理
  *
  * 1. 退役区块：仅退役资产渲染（没退役不展示）。标题行「退役 + 重新启用」→ 三格摘要条
  *    （退役日期 / 服役时长 / 最终日均）→ 可选提示行 → 类型专属行。
@@ -15490,43 +15491,61 @@
  * 全部规则放在文件末尾、作用域限定在各自组件内，不影响其它视图。
  * ============================================================ */
 
-/* ---------- 1. 产品卡「退役」区块 ---------- */
-/* 标题行：左「退役」小标题，右「重新启用」文字按钮（与「自动续费：取消 / 开启」同款链接按钮）。
-   负外边距扩大点击热区（视觉尺寸不变），手机上更容易点中。 */
-.am-retire-section__title {
+/* ---------- 1. 产品卡 2.0：头部 / 摘要条 / 进度条 / 状态块 ---------- */
+/* 1a. 头部只放身份：封面 + 名称（最多两行）+ 标签。封面原有的 12px 右边距归零，间距只由 header 的 gap
+       决定。原先名称被右侧价格块挤到只剩约 100px，长名称折成五六行、英文单词从中间断开；
+       价格移入下方摘要条后，名称拿到封面右侧的整行宽度。 */
+.am-formal-product-card .am-product-card__header { gap: 14px; align-items: center; }
+.am-formal-product-card .am-product-card__cover { margin-right: 0; }
+.am-formal-product-card .am-product-card__head-main {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
 }
-.am-retire-section__reactivate {
-    flex: 0 0 auto;
-    padding: 8px 0 8px 12px;
-    margin: -8px 0 -8px -12px;
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
+.am-formal-product-card .am-product-card__name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    word-break: normal;
+    overflow-wrap: anywhere;
+    margin-bottom: 0;
 }
-/* 三格摘要条：中性灰底（与「已退役」徽章同色系），三格等宽、竖线分隔。
-   每格固定三行（标签 / 数值 / 注释），注释为空也占位，保证三格底边对齐。 */
-.am-retire-strip {
+.am-formal-product-card .am-product-card__tags { gap: 4px; }
+
+/* 1b. 摘要条（三格）：正文第一块，所有产品卡共用。在役 = 主题色淡底，退役 = 中性灰，种草 = 淡绿。
+       三格等宽、竖线分隔；每格固定三行（标签 / 数值 / 注释），注释为空也占位，保证三格底边对齐。
+       价格、日均、陪伴这些关键数字只在这里出现一次。 */
+.am-metric-strip {
+    --ms-tint: var(--am-blue);
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* 首格是主数字（价格 / 余额 / 日期），第三格放「自 2025-06-01」这类日期注释，中格放「¥27.13/天」。
+       列宽按 356px 卡片逐格实测（无头浏览器量 clientWidth / scrollWidth）定下来的：
+       首格 ≥ 115px（¥123,456.00 = 104px + 内边距）、中格 ≥ 94px（¥27.13/day = 78px）、第三格 ≥ 99px
+       （Since 2025-06-01 = 88px），中英文最长的常规文案都不被省略。 */
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.97fr) minmax(0, 1.03fr);
+    margin: 0 0 6px;
     padding: 12px 2px;
     border-radius: 14px;
-    background: color-mix(in srgb, var(--am-gray) 9%, transparent);
-    border: 1px solid color-mix(in srgb, var(--am-gray) 20%, transparent);
+    background: color-mix(in srgb, var(--ms-tint) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ms-tint) 18%, transparent);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
-.am-retire-stat {
+.am-metric-strip--retired { --ms-tint: var(--am-gray); }
+.am-metric-strip--wishlist { --ms-tint: var(--am-green); }
+.am-metric-stat {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 6px;
 }
-.am-retire-stat + .am-retire-stat { border-left: 1px solid color-mix(in srgb, var(--am-gray) 24%, transparent); }
-.am-retire-stat__label {
+.am-metric-stat + .am-metric-stat { border-left: 1px solid color-mix(in srgb, var(--ms-tint) 26%, transparent); }
+.am-metric-stat:first-child { padding-left: 2px; }
+.am-metric-stat:last-child { padding-right: 2px; }
+.am-metric-stat__label {
     font-size: var(--am-fs-mini, 10px);
     font-weight: 500;
     color: var(--b3-text-color-secondary);
@@ -15534,8 +15553,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.am-retire-stat__value {
-    font-size: 14px;
+.am-metric-stat__value {
+    font-size: 15px;
     font-weight: 600;
     line-height: 1.3;
     color: var(--b3-theme-on-background);
@@ -15544,7 +15563,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.am-retire-stat__sub {
+.am-metric-stat--hero .am-metric-stat__value { font-size: 16px; font-weight: 700; }
+.am-metric-stat__unit {
+    margin-left: 2px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--b3-text-color-secondary);
+}
+.am-metric-stat__sub {
     min-height: 1.3em;
     font-size: var(--am-fs-mini, 10px);
     color: var(--b3-text-color-secondary);
@@ -15552,12 +15578,130 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-/* 窄屏（手机 360px 及以下）：日期格再收一号，保证 2026-12-05 不被省略 */
+/* 紧跟摘要条的首个分区不再画上边线（摘要条自带底边，两条线贴在一起显脏）；「笔记关联」区同样适用 */
+.am-metric-strip + .am-product-section { border-top: 0; padding-top: 8px; }
+/* 窄屏（手机 360px 及以下）：数值再收一号，保证日期与金额不被省略 */
 @media (max-width: 360px) {
-    .am-retire-stat { padding: 0 6px; }
-    .am-retire-stat__value { font-size: 13px; }
+    .am-metric-stat { padding: 0 6px; }
+    .am-metric-stat__value { font-size: 14px; }
+    .am-metric-stat--hero .am-metric-stat__value { font-size: 15px; }
 }
-/* 提示行：纯文字不带图标。warning = 需留意（橙），info = 中性说明。 */
+
+/* 1c. 进度条：目标日均价 / 保修 / 订阅本期 / 预付使用——凡是「有比例关系的量」都用它 */
+.am-progress {
+    height: 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 9%, transparent);
+    overflow: hidden;
+}
+.am-progress__fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--am-blue);
+    transition: width 0.3s var(--am-ease-out);
+}
+.am-progress--success .am-progress__fill { background: var(--am-green); }
+.am-progress--warning .am-progress__fill { background: var(--am-orange); }
+.am-progress--danger .am-progress__fill { background: var(--am-red); }
+.am-progress--muted .am-progress__fill { background: var(--am-gray); }
+/* 保修块里的进度条：贴在「保修至 日期」下方 */
+.am-warranty-block__text .am-progress { margin-top: 8px; }
+
+/* 1d. 目标日均价：当前 / 目标两个数字 + 进度条（目标 ÷ 当前日均，达标即满格转绿）+ 预计达成 */
+.am-goal {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--am-blue) 6%, transparent);
+}
+.am-goal--success { background: rgba(103, 194, 58, 0.10); }
+.am-goal__figures {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+.am-goal__now {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--b3-theme-on-background);
+    font-feature-settings: 'tnum';
+}
+.am-goal__target {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--b3-text-color-secondary);
+    white-space: nowrap;
+}
+.am-goal__unit {
+    margin-left: 2px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--b3-text-color-secondary);
+}
+.am-goal__status { font-size: var(--am-fs-meta, 12px); line-height: 1.5; color: var(--b3-text-color-secondary); }
+.am-goal--success .am-goal__status { color: var(--am-green); font-weight: 600; }
+.am-goal__note { font-size: var(--am-fs-mini, 10px); color: var(--b3-text-color-secondary); }
+.am-goal__warning { font-size: var(--am-fs-mini, 10px); color: var(--am-orange); font-weight: 500; }
+
+/* 1e. 订阅状态块（到期分区）：主行按订阅状态措辞，副行给出本期费用与区间，下方是本期进度，右侧状态徽章。
+       配色按紧急程度：正常 = 主题色，临期 = 橙，今日 = 红，已过期 = 灰。 */
+.am-period-block {
+    --pb: var(--am-blue);
+    --pb-ink: var(--am-blue);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--pb) 9%, transparent);
+    border: 1px solid color-mix(in srgb, var(--pb) 22%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.am-period-block--soon { --pb: #e6a23c; --pb-ink: #b88030; }
+.am-period-block--urgent { --pb: #f56c6c; --pb-ink: #d64545; }
+.am-period-block--expired { --pb: #909399; --pb-ink: #6b6f76; }
+.am-period-block__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.am-period-block__main { font-size: 14px; font-weight: 600; color: var(--b3-theme-on-background); }
+.am-period-block__sub { font-size: 12px; color: var(--b3-text-color-secondary); }
+.am-period-block__text .am-progress { margin-top: 4px; }
+.am-period-block__badge {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    min-height: 22px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--pb) 16%, transparent);
+    color: var(--pb-ink);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* 1f. 预付使用进度：已用 / 总额 + 进度条；右侧「剩余 N%」（不足两成转橙，用完转灰） */
+.am-usage {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--b3-theme-on-background) 4%, transparent);
+}
+.am-usage__head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.am-usage__label { flex: 0 0 auto; font-size: var(--am-fs-meta, 12px); color: var(--b3-text-color-secondary); }
+.am-usage__value { flex: 0 0 auto; font-size: 15px; font-weight: 600; color: var(--b3-theme-on-background); font-feature-settings: 'tnum'; }
+.am-usage__total { flex: 1 1 auto; min-width: 0; font-size: var(--am-fs-meta, 12px); color: var(--b3-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.am-usage__pct { flex: 0 0 auto; font-size: var(--am-fs-meta, 12px); font-weight: 600; color: var(--am-blue); white-space: nowrap; }
+.am-usage__pct--warning { color: var(--am-orange); }
+.am-usage__pct--muted { color: var(--b3-text-color-secondary); font-weight: 500; }
+
+/* 1g. 提示行（退役后自动续费仍开启 / 余额未用完等）：纯文字不带图标。warning = 需留意（橙）。 */
 .am-retire-hint {
     margin-top: 10px;
     font-size: var(--am-fs-meta, 12px);
@@ -15565,35 +15709,37 @@
     color: var(--b3-text-color-secondary);
 }
 .am-retire-hint--warning { color: var(--am-orange); font-weight: 500; }
-/* 摘要条 / 提示行之后的标准行：留出呼吸间距 */
-.am-retire-strip + .am-product-detail-row,
 .am-retire-hint + .am-product-detail-row { margin-top: 6px; }
 /* 退役订阅：自动续费记录开关。「仍开启」橙色（与提醒行同色），「已关闭」次要色。 */
 .am-product-link-btn.am-retire-autorenew { font-size: inherit; font-weight: 600; }
 .am-retire-autorenew--on { color: var(--am-orange); }
 .am-retire-autorenew--off { color: var(--b3-text-color-secondary); }
-/* 退役预付 hero：主题蓝转中性灰，数值下一行注明「已随退役保留」 */
-.am-prepaid-hero--retired {
-    background: color-mix(in srgb, var(--am-gray) 9%, transparent);
-    border-color: color-mix(in srgb, var(--am-gray) 20%, transparent);
-}
-.am-prepaid-hero__kept {
-    margin-top: 4px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--b3-text-color-secondary);
-}
+
 /* 暗色协调 */
-[data-theme-mode="dark"] .am-retire-strip,
-.b3-theme-dark .am-retire-strip,
-[data-theme-mode="dark"] .am-prepaid-hero--retired,
-.b3-theme-dark .am-prepaid-hero--retired {
+[data-theme-mode="dark"] .am-metric-strip,
+.b3-theme-dark .am-metric-strip {
     background: rgba(255, 255, 255, 0.06);
     border-color: rgba(255, 255, 255, 0.1);
     box-shadow: none;
 }
-[data-theme-mode="dark"] .am-retire-stat + .am-retire-stat,
-.b3-theme-dark .am-retire-stat + .am-retire-stat { border-left-color: rgba(255, 255, 255, 0.1); }
+[data-theme-mode="dark"] .am-metric-stat + .am-metric-stat,
+.b3-theme-dark .am-metric-stat + .am-metric-stat { border-left-color: rgba(255, 255, 255, 0.1); }
+[data-theme-mode="dark"] .am-progress,
+.b3-theme-dark .am-progress { background: rgba(255, 255, 255, 0.12); }
+[data-theme-mode="dark"] .am-goal--success,
+.b3-theme-dark .am-goal--success { background: rgba(103, 194, 58, 0.14); }
+[data-theme-mode="dark"] .am-goal--success .am-goal__status,
+.b3-theme-dark .am-goal--success .am-goal__status { color: #85ce61; }
+[data-theme-mode="dark"] .am-period-block--soon,
+.b3-theme-dark .am-period-block--soon { --pb-ink: #f0c987; }
+[data-theme-mode="dark"] .am-period-block--urgent,
+.b3-theme-dark .am-period-block--urgent { --pb-ink: #ff9a9a; }
+[data-theme-mode="dark"] .am-period-block--expired,
+.b3-theme-dark .am-period-block--expired { --pb-ink: #c2c6cc; }
+[data-theme-mode="dark"] .am-period-block,
+.b3-theme-dark .am-period-block { box-shadow: none; }
+[data-theme-mode="dark"] .am-usage,
+.b3-theme-dark .am-usage { background: rgba(255, 255, 255, 0.05); }
 [data-theme-mode="dark"] .am-retire-hint--warning,
 .b3-theme-dark .am-retire-hint--warning,
 [data-theme-mode="dark"] .am-retire-autorenew--on,

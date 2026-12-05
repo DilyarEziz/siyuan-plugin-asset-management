@@ -27,7 +27,7 @@
  *     S-2 时间轴改最早一期的开始日 → 跟随（前移 / 后移）；改非最早一期 → 不变
  *     S-3 删除最早一期 → 跟随到剩下最早的一期；无周期 / 最早一期尚未开始时不处理
         （开始日期不能被带到未来——陪伴天数与报表日期窗口会倒挂）
- *     S-4 产品卡「开始日期 / 陪伴」与编辑表单（开始日期 + 多期摘要说明）随之同步，
+ *     S-4 产品卡摘要条「陪伴」格（天数 + 自 开始日期，v3.1.0 起收进摘要条）与编辑表单（开始日期 + 多期摘要说明）随之同步，
  *        且存储 / 报表校验通过
  *   R. 加载后一次性对账（存量数据开始日期与订阅历程不一致 → 静默对齐并逐资产留审计；
  *      已一致 / 尚未开始 / 已卸载时不写）
@@ -447,10 +447,13 @@ const domainFingerprint = state => JSON.stringify([
         // 产品卡
         await plugin.openFormalProductCard(SUB_ID);
         const card = plugin._productCardHost.querySelector('.am-product-card-mask .am-product-card');
-        assert.match(card.innerHTML, new RegExp('开始日期</span><strong>' + historicalStart + '</strong>'),
-            'the product card start date row shows the earliest period start');
-        const companion = card.innerHTML.match(/陪伴<\/span><strong>(\d+) 天<\/strong>/);
-        assert.ok(companion, 'the companion-days row is rendered');
+        // v3.1.0 产品卡 2.0：开始日期 / 陪伴收进顶部摘要条的「陪伴」格（值 = 天数，注释 = 自 开始日期）
+        const companionCell = card.querySelector('[data-metric="companion"]');
+        assert.ok(companionCell, 'the companion cell of the summary strip is rendered');
+        assert.equal(companionCell.querySelector('.am-metric-stat__sub').textContent, '自 ' + historicalStart,
+            'the companion cell notes the synced start date (the earliest period start)');
+        const companion = companionCell.querySelector('.am-metric-stat__value').textContent.match(/^(\d+)/);
+        assert.ok(companion, 'the companion-days value is rendered');
         const todayKey = dateKeyOffset(0);
         const diffDays = Math.round((Date.UTC(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 1, Number(todayKey.slice(8, 10)))
             - Date.UTC(Number(historicalStart.slice(0, 4)), Number(historicalStart.slice(5, 7)) - 1, Number(historicalStart.slice(8, 10)))) / 86400000);
