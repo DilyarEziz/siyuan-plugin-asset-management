@@ -15478,14 +15478,15 @@
 .b3-theme-dark .am-note-link-picker__row.is-active { background: rgba(255, 255, 255, 0.08); }
 
 /* ============================================================
- * v3.1.0：产品卡「退役」信息 · 矩阵视图模块位置统一 · 卡内图标清理
+ * v3.1.0：产品卡「退役」信息 · 矩阵视图模块位置统一 · 两列列表等高 · 卡内图标清理
  *
  * 1. 退役区块：仅退役资产渲染（没退役不展示）。标题行「退役 + 重新启用」→ 三格摘要条
  *    （退役日期 / 服役时长 / 最终日均）→ 可选提示行 → 类型专属行。
  * 2. 矩阵视图：卡片改纵向 flex 的固定槽位——封面行（封面 + 类型 chip）→ 名称 → 标签行
  *    （到期徽章 + 标签，恒一行）→ 价格 → [弹性空白] → 可选操作行 → 分隔线 → 日均线（贴底）。
  *    同一行卡片的名称 / 标签行 / 价格 / 分隔线 / 日均线各自落在同一水平线。
- * 3. 列表 / 矩阵卡底部统一「标签 + 数值」，日均 📈、目标 🎯 标记已从结构里移除。
+ * 3. 列表 / 矩阵卡底部统一「标签 + 数值」，日均 / 目标前的小图标标记已从结构里移除。
+ * 4. 两列列表：同一行卡片拉伸等高，分隔线与底部贴底，底部行统一最小高度。
  * 全部规则放在文件末尾、作用域限定在各自组件内，不影响其它视图。
  * ============================================================ */
 
@@ -15662,3 +15663,19 @@
 }
 /* 数值后的次要后缀（次卡的「· ¥X/次」）：与标签同为次要色 */
 .am-asset-item__daily-sub { color: var(--b3-text-color-secondary); font-weight: 400; }
+/* ---------- 4. 列表视图两列：同一行卡片等高、底部对齐 ---------- */
+/* 宽面板 / 弹窗里列表自适应为两列 grid。此前 align-items:start 不拉伸：底部带「续订」按钮的卡比旁边的卡
+   高约 11px、价格行带标签的高 3px，同一行卡片底边参差。现在同一行拉伸等高，并把多出来的高度只留在
+   内容区与分隔线之间——卡片改纵向 flex，top 区 flex-grow:1 吸收空白，分隔线 + 底部队列贴底。
+   底部队列统一最小高度（= 续订按钮高度），日均线在有无按钮的卡里都落在同一位置。
+   仅作用于 data-cols="2"；单列列表（窄面板 / 手机）每行只有一张卡，布局不变。 */
+.am-asset-list[data-cols="2"] {
+    --am-list-footer-h: 28px;
+    align-items: stretch;
+}
+.am-asset-list[data-cols="2"] > .am-asset-item { display: flex; flex-direction: column; }
+.am-asset-list[data-cols="2"] > .am-asset-item .am-asset-item__top { flex: 1 1 auto; }
+.am-asset-list[data-cols="2"] > .am-asset-item .am-asset-item__divider,
+.am-asset-list[data-cols="2"] > .am-asset-item .am-asset-item__bottom { flex: 0 0 auto; }
+.am-asset-list[data-cols="2"] > .am-asset-item .am-asset-item__bottom { min-height: var(--am-list-footer-h); align-items: center; }
+.am-asset-list[data-cols="2"] .am-card-renew { box-sizing: border-box; height: var(--am-list-footer-h); padding-top: 0; padding-bottom: 0; }

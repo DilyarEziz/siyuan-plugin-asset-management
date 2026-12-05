@@ -26,11 +26,12 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 - New: "Reactivate", in the top-right corner of the section. Confirm and the asset is active again, with the card refreshing in place instead of closing. The entry in the home card's "•••" menu is unchanged.
 - Fixed: retired subscriptions and licences still showed "Active" on the product card, and retired assets still showed countdown badges such as "N days left" on the home cards. Both now read "Retired".
 
-**Matrix view: every card in a row lines up**
+**Matrix and list: every card in a row lines up**
 
 - In each row of cards, the cover, name, tag line, price, divider and daily-cost line now sit at the same height. Cards with tags used to shift down, and the daily-cost line moved around whenever a Renew button or a cost goal was present.
 - Layout: the type chip moves next to the cover; the expiry badge and the tags share one line under the name, and tags that do not fit fade out at the right edge; "Renew" and the cost goal move above the divider, so spare space collects in one place.
 - The bottom of the home cards now uses the same label + value shape: Daily ¥X/day, Left ¥X, Left N uses (a count card's price per use follows as secondary text).
+- List view in two columns (on a wide panel): cards in the same row now share one height, with the divider and the daily-cost line aligned at the bottom. A card with a Renew button used to be a dozen or so pixels taller than its neighbour.
 
 **No extra icons inside cards**
 

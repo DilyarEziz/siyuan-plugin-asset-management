@@ -24,10 +24,11 @@
  *     H-2 退役资产日均冻结在退役日（最终日均），不随今天稀释
  *     H-3 矩阵卡固定槽位顺序；类型 chip 在封面行；可选操作行在分隔线之上；日均线在底部
  *     H-4 底部统一「标签 + 数值」；不含 am-card-daily-icon
+ *     H-5 列表卡保持 top → 分隔线 → 底部 顺序（两列列表等高的结构前提）
  *   A. 卡片内操作
  *     A-1 「重新启用」：确认后 setStatus(active) + 提示 + 详情卡原位换新（退役区块消失）
  *     A-2 退役订阅「自动续费」记录开关：切换后详情卡原位换新，提醒行随之消失
- *   I. i18n / 样式静态契约
+ *   I. i18n / 样式静态契约（含两列列表等高：同行拉伸、内容区吸收空白、底部行统一最小高度）
  *
  * 走 production 路径：addAsset / setStatus / recordPhysicalSaleAsset / toggleSubscriptionAutoRenew
  * -> _commitAssetAuditMutation -> storage.mutateFormalAssetDomain（含 assertFormalDomainSnapshot 严格校验）。
@@ -341,6 +342,12 @@ async function buildWorld() {
         const goalHtml = p.renderFormalAssetMatrixCard(made.phySold);
         assert.match(goalHtml, /am-asset-item__actions"><\/div><div class="am-asset-item__divider">/, 'H-3 empty actions slot sits right above the divider');
         assert.match(p.renderFormalAssetListCard(made.subActive), /am-asset-item__bottom">[\s\S]*am-card-renew/, 'H-3 list view keeps renew entry in the bottom row');
+
+        // H-5：列表卡保持 top → 分隔线 → 底部 的直接子元素顺序（两列列表靠它做等高 + 贴底）
+        const list = p.renderFormalAssetListCard(tagged);
+        const listOrder = ['am-asset-item__top', 'am-asset-item__divider', 'am-asset-item__bottom'].map(name => list.indexOf(name));
+        assert.ok(listOrder.every((position, index) => position >= 0 && (index === 0 || position > listOrder[index - 1])), 'H-5 list card keeps top → divider → bottom: ' + listOrder);
+        assert.match(list, /^<div class="am-asset-item am-formal-card /, 'H-5 list card root class unchanged');
     }
 
     // ---------- A-1：卡片内「重新启用」 ----------
@@ -408,6 +415,14 @@ async function buildWorld() {
         assert.match(css, /\.am-retire-strip \{/, 'I retire strip styles exist');
         assert.match(css, /\.am-asset-item__chips \{/, 'I matrix chips line styles exist');
         assert.doesNotMatch(css, /\.(?:am-warranty-block__icon|am-warranty-block__sub|am-card-daily-icon)\s*\{/, 'I icon disc / daily icon style rules removed');
+        // I：两列列表等高（纯 CSS 契约）
+        assert.match(css, /\n\.am-asset-list\[data-cols="2"\] \{\n    --am-list-footer-h: 28px;\n    align-items: stretch;\n\}/, 'I two-column list stretches cards to equal height');
+        assert.match(css, /\.am-asset-list\[data-cols="2"\] > \.am-asset-item \{ display: flex; flex-direction: column; \}/, 'I two-column list cards are vertical flex containers');
+        assert.match(css, /\.am-asset-list\[data-cols="2"\] > \.am-asset-item \.am-asset-item__top \{ flex: 1 1 auto; \}/, 'I two-column list: content block absorbs spare height');
+        assert.match(css, /\.am-asset-list\[data-cols="2"\] > \.am-asset-item \.am-asset-item__bottom \{ min-height: var\(--am-list-footer-h\); align-items: center; \}/, 'I two-column list: footer shares one minimum height');
+        assert.match(css, /\.am-asset-list\[data-cols="2"\] \.am-card-renew \{ box-sizing: border-box; height: var\(--am-list-footer-h\);/, 'I two-column list: renew button matches the footer height');
+        // 规则顺序：等高规则位于历史 align-items:start 规则之后（同特异性，靠后生效）
+        assert.ok(css.lastIndexOf('.am-asset-list[data-cols="2"] {\n    --am-list-footer-h') > css.indexOf('.am-asset-list[data-cols="2"] { display: grid;'), 'I equal-height rule comes after the legacy align-items:start rule');
     }
 
     console.log('[v310-card-refine] passed');
