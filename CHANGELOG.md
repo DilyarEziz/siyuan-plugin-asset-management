@@ -4,6 +4,32 @@
 
 ## 中文
 
+### v3.1.0
+
+**产品卡：退役之后的来龙去脉**
+
+- 新增：退役信息。实物、虚拟、预付三类资产退役后，产品卡都会多出一个「退役」区块，在役时不显示。区块顶部是三格摘要：退役日期、服役时长（按年月显示，并注明共多少天）、最终日均（净成本 ÷ 服役天数）。
+- 退役后数字不再变：退役资产的日均停在退役那一天（此前退役越久，日均显得越低）。产品卡与首页卡片用同一个数字；产品卡右上角的灰色胶囊由「日均」改为「服役 N 天」。
+- 实物：转让退役的显示转让价格和退役备注；目标日均价只在在役时显示。
+- 订阅：显示到期日，并标注这一期是「期内退役」（已付费）还是「已到期」。自动续费记录可以直接点「仍开启 / 已关闭」切换；仍是开启时，卡片会提醒去服务商处确认取消。订阅历程保留，不再出现「续订」入口。
+- 买断：退役后不再显示「永久·无到期」。
+- 预付：还有余额或次数时提示「剩余 ¥X 未用完，已随退役保留」。充值 / 消费 / 退款 / 校正按钮退役后收起，底部的「预付流水」入口保留，仍可补记退款等；有效期只显示日期，不再倒计时。
+- 新增：「重新启用」。位于「退役」区块右上角，确认后资产回到在役，产品卡原地刷新，不用关掉再开。首页卡片「•••」菜单里的入口不变。
+- 修复：订阅、买断退役后，产品卡右上角仍显示「服役中」；退役资产在首页卡片上仍显示「N 天后到期」这类倒计时徽章。现在都显示「已退役」。
+
+**矩阵视图：同一行卡片各就各位**
+
+- 同一行卡片的封面、名称、标签行、价格、分隔线和日均线，现在各自在同一水平线。此前有标签的卡片会整体下移，带续订按钮或目标日均价的卡片日均行高低不齐。
+- 布局调整：类型标签移到封面右侧；到期徽章与标签并成名称下方的一行，放不下的标签在右缘淡出；「续订」与目标日均价移到分隔线之上，多出来的空间只留在价格和它之间。
+- 首页卡片底部统一为「标签 + 数值」：日均 ¥X/天、剩余 ¥X、剩余 N 次（次卡的每次价格作为次要信息跟在后面）。
+
+**卡片里不再有多余图标**
+
+- 产品卡：保修信息去掉左侧的盾牌图标和重复的一行字，只留「保修至 日期」和状态徽章；「预付流水」按钮与目标达成提示前的图标一并去掉。
+- 首页卡片：日均、目标日均价前的图标去掉。
+
+这一版只调整显示，不改数据，升级后无需任何操作。
+
 ### v3.0.0
 
 **索引文档升级为思源数据库**
@@ -385,6 +411,32 @@
 - 编辑预付权益时，价格字段预填首笔购买金额。
 
 ## English
+
+### v3.1.0
+
+**Product card: what happened at retirement**
+
+- New: retirement info. Once a physical, virtual or prepaid asset is retired, its product card gains a "Retired" section; active assets never show it. Three figures sit at the top: the retirement date, how long the asset was in service (in years and months, with the total number of days) and the final daily cost (net cost ÷ days in service).
+- Numbers stop moving after retirement: the daily cost of a retired asset now stops on the retirement date (it used to fall the longer the asset stayed retired). The product card and the home cards show the same figure, and the grey pill in the card header changes from daily cost to "N days in service".
+- Physical: a sold item shows its sale price and retirement note; the daily-cost goal only appears while the asset is active.
+- Subscriptions: the card shows the expiry date and labels it "Mid-period" (already paid for) or "Ended". Tap "Still on / Off" to update the auto-renew record; while it is still on, the card reminds you to cancel with the provider. The subscription history is kept, without the "Renew" entry.
+- Perpetual licences: "Permanent · no expiry" no longer appears once retired.
+- Prepaid: when a balance or uses remain, the card says how much is left and that it has been kept. The charge / consume / refund / adjust buttons are hidden after retirement; "Prepaid Ledger" stays available for late entries such as refunds, and the expiry date is shown without a countdown.
+- New: "Reactivate", in the top-right corner of the section. Confirm and the asset is active again, with the card refreshing in place instead of closing. The entry in the home card's "•••" menu is unchanged.
+- Fixed: retired subscriptions and licences still showed "Active" on the product card, and retired assets still showed countdown badges such as "N days left" on the home cards. Both now read "Retired".
+
+**Matrix view: every card in a row lines up**
+
+- In each row of cards, the cover, name, tag line, price, divider and daily-cost line now sit at the same height. Cards with tags used to shift down, and the daily-cost line moved around whenever a Renew button or a cost goal was present.
+- Layout: the type chip moves next to the cover; the expiry badge and the tags share one line under the name, and tags that do not fit fade out at the right edge; "Renew" and the cost goal move above the divider, so spare space collects in one place.
+- The bottom of the home cards now uses the same label + value shape: Daily ¥X/day, Left ¥X, Left N uses (a count card's price per use follows as secondary text).
+
+**No extra icons inside cards**
+
+- Product card: the warranty block loses its shield icon and its duplicated line, keeping "Warranty until date" and the status badge; the icons on the "Prepaid Ledger" button and the cost-goal reached note are gone as well.
+- Home cards: the icons before the daily cost and the cost goal are removed.
+
+This release only changes what is shown. Your data is untouched and there is nothing to do after upgrading.
 
 ### v3.0.0
 

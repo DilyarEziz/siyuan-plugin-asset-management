@@ -13026,10 +13026,8 @@
 /* v2.4.1 追加：更新期望价格 sheet 无框输入行（与添加种草价格行同款），去掉灰底圆角框 */
 .am-wishlist-price-sheet .am-wishlist-price-rows { margin: 2px 2px 12px; }
 
-/* 日均趋势小图标：列表隐藏，矩阵显示（参考图矩阵日均前 📈） */
-.am-card-daily-icon { display: none; font-size: 11px; line-height: 1; }
-.am-asset-matrix .am-card-daily-icon { display: none; }
 /* v1.2：矩阵卡底部统一竖排左对齐 + 移除日均/目标前的小图标 emoji，保持简约。 */
+/* v3.1.0：日均 / 目标前的小图标标记及其样式类一并移除（卡内内容不带装饰图标）。 */
 .am-asset-matrix .am-asset-item__bottom { flex-direction: column; align-items: flex-start; gap: 7px; }
 
 /* 列表价格蓝字：复合类 .am-asset-item.am-formal-card 特异性 0,3,0，压过 11372 的 .am-formal-card .am-asset-item__price(0,2,0) */
@@ -13431,7 +13429,8 @@
 [data-theme-mode="dark"] .am-fpc-badge--expired { color: #c2c6cc; }
 
 /* Stage 5 (需求6 保修显示美化): physical detail-card warranty block.
-   [🛡 tinted disc] [保修至 date / 剩 N 天 sub] [右侧档位徽章].
+   [保修至 date] [右侧档位徽章].
+   v3.1.0：去掉左侧 🛡 图标圆盘与「剩 N 天」副行（与右侧徽章文案重复）——卡内内容不带装饰图标。
    Tier colors reuse the .am-fpc-badge semantic palette (green/yellow/red/gray) via --wb-bg/--wb-text.
    Sits inside the glass product card, so it uses a translucent tier tint (thin-glass feel)
    instead of a second backdrop-filter layer (no nested blur). */
@@ -13451,22 +13450,8 @@
 .am-warranty-block--soon { --wb-bg: #e6a23c; --wb-text: #b88030; }
 .am-warranty-block--urgent { --wb-bg: #f56c6c; --wb-text: #d64545; }
 .am-warranty-block--expired { --wb-bg: #909399; --wb-text: #6b6f76; }
-.am-warranty-block__icon {
-    flex: 0 0 auto;
-    width: 40px;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--wb-bg) 18%, transparent);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
-    font-size: 20px;
-    line-height: 1;
-}
 .am-warranty-block__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .am-warranty-block__main { font-size: 14px; font-weight: 600; color: var(--b3-theme-on-background); }
-.am-warranty-block__sub { font-size: 12px; font-weight: 500; color: var(--wb-text); }
 .am-warranty-block__badge {
     flex: 0 0 auto;
     display: inline-flex;
@@ -13481,7 +13466,6 @@
     white-space: nowrap;
 }
 [data-theme-mode="dark"] .am-warranty-block { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
-[data-theme-mode="dark"] .am-warranty-block__icon { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
 [data-theme-mode="dark"] .am-warranty-block--normal { --wb-text: #8fe07a; }
 [data-theme-mode="dark"] .am-warranty-block--soon { --wb-text: #f0c987; }
 [data-theme-mode="dark"] .am-warranty-block--urgent { --wb-text: #ff9a9a; }
@@ -13878,7 +13862,6 @@
 /* 底部日均行：单行，label 不竖排，数值超长省略 */
 .am-asset-grid .am-asset-matrix .am-asset-item__bottom { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
 .am-asset-grid .am-asset-matrix .am-asset-item__daily { display: flex; flex-direction: row; align-items: center; gap: 6px; width: 100%; min-width: 0; }
-.am-asset-grid .am-asset-matrix .am-card-daily-icon { flex: 0 0 auto; }
 .am-asset-grid .am-asset-matrix .am-asset-item__daily-label { flex: 0 0 auto; white-space: nowrap; color: var(--b3-text-color-secondary); }
 .am-asset-grid .am-asset-matrix .am-asset-item__daily-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--b3-theme-on-background); }
 .am-asset-grid .am-asset-matrix .am-card-renew { align-self: stretch; text-align: center; }
@@ -15493,3 +15476,189 @@
 .b3-theme-dark .am-note-link-picker__row:hover,
 [data-theme-mode="dark"] .am-note-link-picker__row.is-active,
 .b3-theme-dark .am-note-link-picker__row.is-active { background: rgba(255, 255, 255, 0.08); }
+
+/* ============================================================
+ * v3.1.0：产品卡「退役」信息 · 矩阵视图模块位置统一 · 卡内图标清理
+ *
+ * 1. 退役区块：仅退役资产渲染（没退役不展示）。标题行「退役 + 重新启用」→ 三格摘要条
+ *    （退役日期 / 服役时长 / 最终日均）→ 可选提示行 → 类型专属行。
+ * 2. 矩阵视图：卡片改纵向 flex 的固定槽位——封面行（封面 + 类型 chip）→ 名称 → 标签行
+ *    （到期徽章 + 标签，恒一行）→ 价格 → [弹性空白] → 可选操作行 → 分隔线 → 日均线（贴底）。
+ *    同一行卡片的名称 / 标签行 / 价格 / 分隔线 / 日均线各自落在同一水平线。
+ * 3. 列表 / 矩阵卡底部统一「标签 + 数值」，日均 📈、目标 🎯 标记已从结构里移除。
+ * 全部规则放在文件末尾、作用域限定在各自组件内，不影响其它视图。
+ * ============================================================ */
+
+/* ---------- 1. 产品卡「退役」区块 ---------- */
+/* 标题行：左「退役」小标题，右「重新启用」文字按钮（与「自动续费：取消 / 开启」同款链接按钮）。
+   负外边距扩大点击热区（视觉尺寸不变），手机上更容易点中。 */
+.am-retire-section__title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.am-retire-section__reactivate {
+    flex: 0 0 auto;
+    padding: 8px 0 8px 12px;
+    margin: -8px 0 -8px -12px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+/* 三格摘要条：中性灰底（与「已退役」徽章同色系），三格等宽、竖线分隔。
+   每格固定三行（标签 / 数值 / 注释），注释为空也占位，保证三格底边对齐。 */
+.am-retire-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 12px 2px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--am-gray) 9%, transparent);
+    border: 1px solid color-mix(in srgb, var(--am-gray) 20%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.am-retire-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 0 8px;
+}
+.am-retire-stat + .am-retire-stat { border-left: 1px solid color-mix(in srgb, var(--am-gray) 24%, transparent); }
+.am-retire-stat__label {
+    font-size: var(--am-fs-mini, 10px);
+    font-weight: 500;
+    color: var(--b3-text-color-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.am-retire-stat__value {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--b3-theme-on-background);
+    font-feature-settings: 'tnum';
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.am-retire-stat__sub {
+    min-height: 1.3em;
+    font-size: var(--am-fs-mini, 10px);
+    color: var(--b3-text-color-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* 窄屏（手机 360px 及以下）：日期格再收一号，保证 2026-12-05 不被省略 */
+@media (max-width: 360px) {
+    .am-retire-stat { padding: 0 6px; }
+    .am-retire-stat__value { font-size: 13px; }
+}
+/* 提示行：纯文字不带图标。warning = 需留意（橙），info = 中性说明。 */
+.am-retire-hint {
+    margin-top: 10px;
+    font-size: var(--am-fs-meta, 12px);
+    line-height: 1.55;
+    color: var(--b3-text-color-secondary);
+}
+.am-retire-hint--warning { color: var(--am-orange); font-weight: 500; }
+/* 摘要条 / 提示行之后的标准行：留出呼吸间距 */
+.am-retire-strip + .am-product-detail-row,
+.am-retire-hint + .am-product-detail-row { margin-top: 6px; }
+/* 退役订阅：自动续费记录开关。「仍开启」橙色（与提醒行同色），「已关闭」次要色。 */
+.am-product-link-btn.am-retire-autorenew { font-size: inherit; font-weight: 600; }
+.am-retire-autorenew--on { color: var(--am-orange); }
+.am-retire-autorenew--off { color: var(--b3-text-color-secondary); }
+/* 退役预付 hero：主题蓝转中性灰，数值下一行注明「已随退役保留」 */
+.am-prepaid-hero--retired {
+    background: color-mix(in srgb, var(--am-gray) 9%, transparent);
+    border-color: color-mix(in srgb, var(--am-gray) 20%, transparent);
+}
+.am-prepaid-hero__kept {
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--b3-text-color-secondary);
+}
+/* 暗色协调 */
+[data-theme-mode="dark"] .am-retire-strip,
+.b3-theme-dark .am-retire-strip,
+[data-theme-mode="dark"] .am-prepaid-hero--retired,
+.b3-theme-dark .am-prepaid-hero--retired {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: none;
+}
+[data-theme-mode="dark"] .am-retire-stat + .am-retire-stat,
+.b3-theme-dark .am-retire-stat + .am-retire-stat { border-left-color: rgba(255, 255, 255, 0.1); }
+[data-theme-mode="dark"] .am-retire-hint--warning,
+.b3-theme-dark .am-retire-hint--warning,
+[data-theme-mode="dark"] .am-retire-autorenew--on,
+.b3-theme-dark .am-retire-autorenew--on { color: var(--am-orange); }
+
+/* ---------- 2. 矩阵视图：固定槽位 ---------- */
+/* 卡片纵向 flex：可选操作行 margin-top:auto 吸收同行最高卡多出的高度，空白只留在价格与操作行之间，
+   分隔线与日均线因此贴底对齐。 */
+.am-asset-grid .am-asset-matrix { display: flex; flex-direction: column; }
+/* 封面行：封面 + 类型 chip 并排（chip 很窄，窄卡也不会与右上角 ••• 相撞）；到期徽章不再挤在这里。 */
+.am-asset-grid .am-asset-matrix .am-asset-item__coverwrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px 0;
+}
+.am-asset-grid .am-asset-matrix .am-asset-item__coverwrap .am-card-typechip { flex: 0 0 auto; }
+/* 封面自身的下边距（历史规则给「封面置顶独占一行」用的）在并排的封面行里会把行撑高 10px，这里归零；
+   行与名称之间的间距只由 coverwrap 的 margin-bottom 决定。 */
+.am-asset-grid .am-asset-matrix .am-asset-item__coverwrap .am-asset-item__cover { margin-bottom: 0; }
+/* 名称紧随封面行：历史规则给名称留的 16px 上边距是给旧「标签行」用的，标签行并入下方标签行后归零。 */
+.am-asset-grid .am-asset-matrix .am-asset-item__name { margin-top: 0; }
+/* 标签行：到期徽章 + 标签，恒一行不换行。右侧 18px 为淡出区——内容不溢出时停在内边距之前、不受影响；
+   溢出时延伸进淡出区渐隐，而不是被硬裁切。不支持 mask 的环境退化为直切，不影响布局。 */
+.am-asset-grid .am-asset-matrix .am-asset-item__chips {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    /* 固定行高：到期徽章（约 16px）与标签 chip（约 20px）高度不同，不固定的话价格行会差 4px。 */
+    min-height: 20px;
+    min-width: 0;
+    padding-right: 18px;
+    overflow: hidden;
+    white-space: nowrap;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+}
+.am-asset-grid .am-asset-matrix .am-asset-item__chips-tags { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.am-asset-grid .am-asset-matrix .am-asset-item__chips .am-card-badge { margin-left: 0; }
+.am-asset-grid .am-asset-matrix .am-asset-item__chips .am-asset-tag { flex: 0 0 auto; }
+/* 可选操作行（目标日均 / 续订）：贴在分隔线之上；没有操作时高度为 0。 */
+.am-asset-grid .am-asset-matrix .am-asset-item__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: auto;
+    padding-top: 8px;
+}
+.am-asset-grid .am-asset-matrix .am-asset-item__actions .am-card-renew { flex: 1 1 auto; }
+/* 日均线：贴底，单行。 */
+.am-asset-grid .am-asset-matrix .am-asset-item__bottom { display: block; }
+
+/* ---------- 3. 列表 / 矩阵卡底部：「标签 + 数值」统一结构 ---------- */
+.am-asset-item__daily {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+}
+.am-asset-item__daily-label { flex: 0 0 auto; white-space: nowrap; }
+.am-asset-item__daily-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* 数值后的次要后缀（次卡的「· ¥X/次」）：与标签同为次要色 */
+.am-asset-item__daily-sub { color: var(--b3-text-color-secondary); font-weight: 400; }

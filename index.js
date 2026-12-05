@@ -1,10 +1,31 @@
 /* eslint-disable no-undef */
 /**
- * SiYuan 资产管理插件 v3.0.0 — 主模板（不带 IIFE）
+ * SiYuan 资产管理插件 v3.1.0 — 主模板（不带 IIFE）
  *
  * 通过 scripts/concat.js 把 api/*.js 拼接在顶部，生成单文件 index.js。
  *
- * 功能（v0.14.0 + v0.15-T6 + v0.16-T1 / T3 / T5 / T6 / T7 + v0.17-T1-β / T1-γ / T1-δ + v0.17-Hotfix-A + v0.17-T3-α / T3-β + v1.1.0 + v1.2.0 + v1.3.0 + v1.4.0 + v1.5.0 + v1.6.0 + v1.7.0 + v2.3.0 + v2.4.0 + v2.4.1 + v2.4.2 + v2.5.0 + v2.6.0 + v2.6.1 + v2.6.3 + v2.6.4 + v2.6.5 + v2.6.6 + v2.6.7 + v3.0.0）：
+ * 功能（v0.14.0 + v0.15-T6 + v0.16-T1 / T3 / T5 / T6 / T7 + v0.17-T1-β / T1-γ / T1-δ + v0.17-Hotfix-A + v0.17-T3-α / T3-β + v1.1.0 + v1.2.0 + v1.3.0 + v1.4.0 + v1.5.0 + v1.6.0 + v1.7.0 + v2.3.0 + v2.4.0 + v2.4.1 + v2.4.2 + v2.5.0 + v2.6.0 + v2.6.1 + v2.6.3 + v2.6.4 + v2.6.5 + v2.6.6 + v2.6.7 + v3.0.0 + v3.1.0）：
+ *
+ * v3.1.0（产品卡退役信息 + 矩阵视图模块位置统一 + 卡内图标清理）：
+ *   - 退役信息视图模型 _formalRetireInfo（UI 层纯读函数，数据契约零改动）：仅实体
+ *       status === 'retired' 返回 { retiredOn = statusChangedOn, serviceDays =
+ *       daysBetween(acquiredOn, retiredOn) + 1, finalDailyMinor = ceil(净成本 / 服役天数) }；
+ *       「过期订阅视同退役」（isEffectivelyRetired）只是首页归组口径，不算退役
+ *   - 产品卡「退役」区块 _renderFormalRetireSectionHtml（三类卡片共用，没退役不渲染）：
+ *       标题行（退役 + 「重新启用」）→ 三格摘要条（退役日期 / 服役时长 / 最终日均）
+ *       → 可选提示行 → 类型专属行（实物：转让价 + 退役备注；订阅：到期日 + 自动续费记录；
+ *       预付：剩余余额 / 次数提示）
+ *   - 退役后时间停在退役日（_formalCompanionEndDate）：陪伴行收起、头部胶囊改「服役 N 天」、
+ *       日均 = 最终日均（来源「服役期均摊」）；首页卡片日均同一口径（_formalCardData basis 'service'）；
+ *       退役徽章统一「已退役」（_formalExpiryBadgeHtml retired 参数），不再给续订入口
+ *   - 退役后的减法：买断不出「永久·无到期」、订阅不出「到期状态」行与时间轴「续订」入口、
+ *       预付收起快捷操作且有效期不倒计时、实物不出目标日均价
+ *   - 卡片内操作（闭包直绑）：[data-formal-reactivate] → _reactivateFromCard（scoped 确认 →
+ *       setStatus(active) → 原位换新）；[data-retire-auto-renew] → _toggleRetiredAutoRenewFromCard
+ *   - 矩阵卡固定槽位（renderFormalAssetListCard matrix 分支）：封面行（封面 + 类型 chip）→ 名称 →
+ *       标签行（徽章 + 标签，恒一行）→ 价格 → [弹性空白] → 可选操作行（margin-top:auto）→
+ *       分隔线 → 日均线（贴底）；样式见 index.css 末尾 v3.1.0 块
+ *   - 卡内图标清理：保修块去盾牌图标与重复副行；预付流水按钮 / 日均 / 目标前的 emoji 移除
  *
  * v3.0.0（索引数据库化 —— 索引文档升级为思源数据库投影）：
  *   - 新增 api/database-index.js：createDatabaseIndexEngine 在索引文档内维护思源
@@ -10121,7 +10142,7 @@ const exchangeRateApi = __am_fx;
 const { Plugin, Dialog, Menu, openTab, openMobileFileById } = require("siyuan");
 
 const DOCK_TYPE = "asset-management-dock";
-const PLUGIN_VERSION = "3.0.0";
+const PLUGIN_VERSION = "3.1.0";
 const AUTHOR_URL = "https://ld246.com/member/Dilyar";
 const ICONS8_URL = "https://icons8.com";
 
@@ -19140,21 +19161,159 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         return `<span class="am-wishpool__spark" aria-hidden="true"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="am-trend-area" d="${areaPath}"/><path class="am-trend-line" d="${linePath}"/></svg></span>`;
     }
 
+    /**
+     * v3.1.0：退役信息视图模型——产品卡「退役」区块与首页卡片（日均冻结）共用同一口径。
+     *   - 仅实体 status === 'retired' 返回对象，否则 null（没退役不展示）。「过期订阅视同退役」
+     *     （isEffectivelyRetired）只是首页归组 / 筛选的口径，实体仍在役、可续订，不算退役。
+     *   - retiredOn：退役日期 = statusChangedOn（非法日期归 null）。
+     *   - serviceDays：服役天数 = daysBetween(acquiredOn, retiredOn) + 1（含两端，最小 1）。
+     *   - finalDailyMinor：最终日均 = ceil(净成本 / 服役天数)——退役后不再随时间稀释。
+     * 纯读函数：只读入参，不写任何状态。vm 可传完整 _formalVm 结果，或仅含 projection 的对象。
+     */
+    _formalRetireInfo(asset, vm) {
+        if (!asset || asset.status !== ASSET_STATUS.RETIRED) return null;
+        const retiredOn = isBusinessDate(asset.statusChangedOn) ? asset.statusChangedOn : null;
+        let serviceDays = null;
+        if (retiredOn && isBusinessDate(asset.acquiredOn)) {
+            serviceDays = Math.max(1, daysBetween(asset.acquiredOn, retiredOn) + 1);
+        }
+        const financials = vm && vm.projection ? vm.projection.financials : null;
+        const netAmountMinor = financials && Number.isSafeInteger(financials.netAmountMinor) ? financials.netAmountMinor : null;
+        const finalDailyMinor = serviceDays != null && netAmountMinor != null ? Math.ceil(netAmountMinor / serviceDays) : null;
+        return { retiredOn: retiredOn, serviceDays: serviceDays, netAmountMinor: netAmountMinor, finalDailyMinor: finalDailyMinor };
+    }
+
+    /**
+     * v3.1.0：退役资产的时间基准日——陪伴 / 日均一律数到退役日为止（退役日期非法时退回今天）。
+     * 在役资产恒为今天。各类型产品卡共用，保证三类卡片退役后口径一致。
+     */
+    _formalCompanionEndDate(asset, retireInfo) {
+        return retireInfo && retireInfo.retiredOn ? retireInfo.retiredOn : todayISO();
+    }
+
+    /** v3.1.0：服役时长的人读格式——不足 30 天按天、不足一年按月、一年以上「N 年 M 个月」。 */
+    _formatServiceDuration(days) {
+        const total = Number.isSafeInteger(days) && days > 0 ? days : 0;
+        if (total < 30) return this._t('retireDurationDays', '{n} 天', { n: total });
+        let months = Math.round(total / 30.44);
+        if (total < 365) {
+            return months >= 12
+                ? this._t('retireDurationYears', '{y} 年', { y: 1 })
+                : this._t('retireDurationMonths', '{n} 个月', { n: Math.max(1, months) });
+        }
+        const years = Math.floor(total / 365);
+        months = Math.round((total - years * 365) / 30.44);
+        if (months >= 12) return this._t('retireDurationYears', '{y} 年', { y: years + 1 });
+        return months > 0
+            ? this._t('retireDurationYearsMonths', '{y} 年 {m} 个月', { y: years, m: months })
+            : this._t('retireDurationYears', '{y} 年', { y: years });
+    }
+
+    /**
+     * v3.1.0：产品卡头部灰色胶囊——在役显示日均（次卡为单次成本，由调用方决定），退役统一显示
+     * 「服役 N 天」。退役日期非法（算不出服役天数）时返回空串，不显示胶囊。
+     */
+    _renderServicePillHtml(retireInfo) {
+        if (!retireInfo || retireInfo.serviceDays == null) return '';
+        return `<div class="am-product-card__daily">${escapeHtml(this._t('retireServicePill', '服役 {n} 天', { n: retireInfo.serviceDays }))}</div>`;
+    }
+
+    /**
+     * v3.1.0：产品卡「退役」区块——仅退役资产渲染（口径见 _formalRetireInfo），实物 / 虚拟 / 预付共用。
+     * 结构：标题行（「退役」+ 右侧「重新启用」文字按钮）→ 三格摘要条（退役日期 / 服役时长 / 最终日均）
+     *       → 可选提示行 → 类型专属行（kindRowsHtml，由各类型渲染器用标准 row 拼好传入）。
+     * 提示行 hint：{ text, tone }，tone ∈ 'warning'（橙，需留意）| 'info'（中性）；不传不渲染。
+     * 只在退役后出现，不占在役卡的任何位置。
+     */
+    _renderFormalRetireSectionHtml(asset, vm, row, kindRowsHtml, hint) {
+        const info = this._formalRetireInfo(asset, vm);
+        if (!info) return '';
+        const currency = asset.currency || 'CNY';
+        const stat = (label, valueHtml, sub) => `<div class="am-retire-stat"><span class="am-retire-stat__label">${escapeHtml(label)}</span><span class="am-retire-stat__value">${valueHtml}</span><span class="am-retire-stat__sub">${sub == null ? '' : escapeHtml(sub)}</span></div>`;
+        const durationHtml = info.serviceDays != null ? escapeHtml(this._formatServiceDuration(info.serviceDays)) : '—';
+        const dailyHtml = info.finalDailyMinor != null ? escapeHtml(formatAmountMinor(info.finalDailyMinor, currency)) : '—';
+        const hintHtml = hint && hint.text
+            ? `<div class="am-retire-hint am-retire-hint--${escapeHtml(hint.tone || 'info')}">${escapeHtml(hint.text)}</div>`
+            : '';
+        return `<section class="am-product-section am-product-section--retired" data-retire-section>`
+            + `<div class="am-product-section__title am-retire-section__title"><span>${escapeHtml(this._t('productSectionRetired', '退役'))}</span><button type="button" class="am-product-link-btn am-retire-section__reactivate" data-formal-reactivate>${escapeHtml(this._t('menuReactivate', '重新启用'))}</button></div>`
+            + `<div class="am-retire-strip">`
+            + stat(this._t('retireStatDate', '退役日期'), info.retiredOn ? escapeHtml(info.retiredOn) : '—', null)
+            + stat(this._t('retireStatDuration', '服役时长'), durationHtml, info.serviceDays != null ? this._t('retireDaysTotal', '共 {n} 天', { n: info.serviceDays }) : null)
+            + stat(this._t('retireStatDaily', '最终日均'), dailyHtml, info.finalDailyMinor != null ? this._t('retireDailyBasis', '服役期均摊') : null)
+            + `</div>${hintHtml}${kindRowsHtml || ''}</section>`;
+    }
+
+    /**
+     * v3.1.0：产品卡「退役」区块的「重新启用」——scoped 确认后 setStatus(active)，与首页卡片
+     * ••• 菜单「重新启用」同一域事务（写 restored lifecycle + statusChangedOn = 今天）。成功后
+     * 列表刷新、详情卡原位换新（不闪一下）。守卫：仅退役资产； wishlist / 在役直接 no-op。
+     */
+    _reactivateFromCard(id, host) {
+        const asset = (this.assets || []).find(item => item && item.id === id);
+        if (!asset || asset.status !== ASSET_STATUS.RETIRED) return;
+        const resolvedHost = host || this._productCardHost || this.dockElement || this._modalContainer || this._pluginOverlayRoot || document.body;
+        this._openScopedConfirm(resolvedHost, {
+            title: this._t('menuReactivate', '重新启用'),
+            text: this._t('reactivateConfirmText', '恢复后资产回到在役分组，日均与陪伴天数继续按今天计算；这次的退役记录会保留在生命周期里。'),
+            confirmLabel: this._t('menuReactivate', '重新启用'),
+            centerActions: true,
+            confirmTone: 'primary',
+            onConfirm: async () => {
+                try {
+                    // 提交前留住详情卡（保存末尾 renderDock 会清掉 dock 宿主里的卡），完成后原位换新。
+                    this._captureProductCardForRefresh(asset.id, resolvedHost);
+                    await this.setStatus(asset.id, 'active');
+                    this._runGuardedUiEffects({ renderDock: true, refreshModal: true });
+                    this.showToast('✓ ' + this._t('reactivateDoneToast', '已恢复在役'));
+                    await this._reopenProductCardKeepingScroll(asset.id, resolvedHost);
+                } catch (error) {
+                    console.warn('[AssetManagement] reactivate from card failed:', { assetId: String(asset.id || ''), detail: String((error && error.message) || error || '') });
+                    this.showToast('⚠️ ' + this._t('statusChangeSaveFailed', 'Failed to save status change'));
+                }
+            },
+        });
+    }
+
+    /**
+     * v3.1.0：退役订阅卡上切换「自动续费」记录（点击「仍开启 / 已关闭」）——走既有
+     * toggleSubscriptionAutoRenew（只改 details.autoRenew + lifecycle + 操作日志，不动账期与付款），
+     * 成功后详情卡原位换新，提示行随之出现 / 消失。
+     */
+    async _toggleRetiredAutoRenewFromCard(asset, host) {
+        if (!asset || asset.kind !== FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION) return;
+        const target = !(asset.details && asset.details.autoRenew);
+        try {
+            this._captureProductCardForRefresh(asset.id, host);
+            await this.toggleSubscriptionAutoRenew(asset.id, target);
+            this.showToast('✓ ' + (target
+                ? this._t('subscriptionAutoRenewEnabledToast', '已开启自动续费')
+                : this._t('subscriptionAutoRenewDisabledToast', '已关闭自动续费')));
+            await this._reopenProductCardKeepingScroll(asset.id, host);
+        } catch (error) {
+            this.showToast('⚠️ ' + (error && error.message ? error.message : 'toggle failed'));
+        }
+    }
+
     _renderPhysicalProductCardInner(asset, vm, status, text, row, tagsHtml) {
         const isWish = asset.status === 'wishlist';
+        const isRetired = asset.status === 'retired';
+        // v3.1.0：退役后时间停在退役日——服役天数与最终日均不再随今天变化。
+        const retireInfo = this._formalRetireInfo(asset, vm);
         const currency = asset.currency || 'CNY';
         const fmt = minor => formatAmountMinor(minor == null ? 0 : minor, currency);
         const acqMinor = vm.projection && vm.projection.acquisition ? vm.projection.acquisition.amountMinor : null;
         const fin = vm.projection ? vm.projection.financials : null;
         const netMinor = fin ? fin.netAmountMinor : null;
-        const companionDays = (!isWish && asset.acquiredOn) ? daysBetween(asset.acquiredOn, todayISO()) : null;
+        const companionDays = (!isWish && asset.acquiredOn) ? daysBetween(asset.acquiredOn, this._formalCompanionEndDate(asset, retireInfo)) : null;
         const dailyMinor = (!isWish && fin && companionDays != null && companionDays >= 0) ? Math.ceil(fin.netAmountMinor / Math.max(1, companionDays + 1)) : null;
         const perDay = ' / ' + escapeHtml(this._t('daysUnit', '天'));
         const groupLabel = escapeHtml(this._t('displayGroupPhysical', '实物'));
-        const badgeKey = isWish ? 'productStatusWishlist' : (asset.status === 'retired' ? 'productStatusRetired' : 'productStatusActive');
+        const badgeKey = isWish ? 'productStatusWishlist' : (isRetired ? 'productStatusRetired' : 'productStatusActive');
         const wishlistCreatedDate = isWish ? String(asset.createdAt || asset.updatedAt || '').slice(0, 10) : '';
-        const costGoal = (!isWish && vm.projection) ? vm.projection.costGoal : null;
-        const costsHtml = isWish ? '' : `<div class="am-product-card__costs"><div class="am-product-card__price">${fmt(acqMinor)}</div>${this._cnyApproxHtml(acqMinor, currency)}${dailyMinor != null ?`<div class="am-product-card__daily">${fmt(dailyMinor)}${perDay}</div>`: ''}</div>`;
+        // v3.1.0：目标日均价是对在役资产的推算，退役后不再展示（最终日均见「退役」区块）。
+        const costGoal = (!isWish && !isRetired && vm.projection) ? vm.projection.costGoal : null;
+        const costsHtml = isWish ? '' : `<div class="am-product-card__costs"><div class="am-product-card__price">${fmt(acqMinor)}</div>${this._cnyApproxHtml(acqMinor, currency)}${isRetired ? this._renderServicePillHtml(retireInfo) : (dailyMinor != null ?`<div class="am-product-card__daily">${fmt(dailyMinor)}${perDay}</div>`: '')}</div>`;
         // v2.6.5 实测反馈：基础区追加品牌 / 购买渠道行——仅 owned 且已设置（目录能反查到）时渲染，
         // null 不渲染避免空行；色点复用目录色（与报表排行行同一套行内小圆点样式）。
         const dimensionColorDot = color => color ? `<span class="am-tag-popover__option-color" style="display:inline-block;vertical-align:middle;margin-right:6px;background:${escapeHtml(color)}"></span>` : '';
@@ -19163,7 +19322,8 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const baseRows = row(this._t('productDetailType', '类型'), groupLabel)
             + (wishlistCreatedDate ? row(this._t('wishlistPlantedDate', '种草日期'), escapeHtml(wishlistCreatedDate)) : '')
             + (asset.acquiredOn ? row(this._t('productDetailStartDate', '开始日期'), escapeHtml(asset.acquiredOn)) : '')
-            + (companionDays != null ? row(this._t('productMetricDays', '陪伴'), `${companionDays} ${escapeHtml(this._t('daysUnit', '天'))}`) : '')
+            // v3.1.0：退役后服役时长在「退役」区块展示，这里不再重复「陪伴」行。
+            + (companionDays != null && !isRetired ? row(this._t('productMetricDays', '陪伴'), `${companionDays} ${escapeHtml(this._t('daysUnit', '天'))}`) : '')
             + (brandEntry ? row(this._t('productBrand', '品牌'), `${dimensionColorDot(brandEntry.color)}${escapeHtml(brandEntry.label)}`) : '')
             + (channelEntry ? row(this._t('productChannel', '购买渠道'), `${dimensionColorDot(channelEntry.color)}${escapeHtml(channelEntry.label)}`) : '');
         const costRows = isWish
@@ -19171,14 +19331,14 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             : row(this._t('productCostPrice', '价格'), fmt(acqMinor))
                 + row(this._t('netCostLabel', '净成本'), fmt(netMinor))
                 + (costGoal ? '' : row(this._t('productDailyLabel', '日均'), dailyMinor != null ? `${fmt(dailyMinor)}${perDay}` : '—')
-                + row(this._t('productDailySource', '日均来源'), escapeHtml(this._t('productDailySourceNormal', '自然摊销'))));
+                + row(this._t('productDailySource', '日均来源'), escapeHtml(this._t(isRetired ? 'productDailySourceService' : 'productDailySourceNormal', '自然摊销'))));
         let costGoalHtml = '';
         if (costGoal) {
             const cgActual = fmt(costGoal.currentDailyAmountMinor);
             const cgTarget = fmt(costGoal.targetDailyAmountMinor);
             const cgStatusCls = costGoal.achieved ? 'am-costgoal-status--achieved' : 'am-costgoal-status--pending';
             const cgStatusText = costGoal.achieved
-                ? '✓ ' + escapeHtml(this._t('costGoalAchieved', '已达到目标日均价'))
+                ? escapeHtml(this._t('costGoalAchieved', '已达到目标日均价'))
                 : escapeHtml(this._t('costGoalDaysRemaining', '预计还需 {n} 天达到目标日均价（{date}）').replace('{n}', String(costGoal.daysToTarget)).replace('{date}', costGoal.targetDate || '—'));
             let cgNote = '';
             if (costGoal.targetEndsOn) {
@@ -19192,10 +19352,11 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const warrantyOn = vm.projection ? vm.projection.warrantyEndsOn : null;
         let expiryHtml;
         if (warrantyOn) {
-            // Stage 5 (需求6): styled warranty block — [🛡 tinted disc] [保修至 date / 剩 N 天] [档位徽章].
+            // Stage 5 (需求6): styled warranty block — [保修至 date] [档位徽章].
+            // v3.1.0：去掉左侧盾牌图标圆盘与重复的副行（副行与右侧徽章文案相同）——卡内内容不带装饰图标。
             const wt = this._warrantyTier(warrantyOn);
             const warrantyMain = escapeHtml(this._t('warrantyUntilDate', '保修至 {date}', { date: warrantyOn }));
-            expiryHtml = `<div class="am-warranty-block am-warranty-block--${escapeHtml(wt.tier)}"><div class="am-warranty-block__icon" aria-hidden="true">🛡️</div><div class="am-warranty-block__text"><div class="am-warranty-block__main">${warrantyMain}</div><div class="am-warranty-block__sub">${escapeHtml(wt.label)}</div></div><div class="am-warranty-block__badge">${escapeHtml(wt.label)}</div></div>`;
+            expiryHtml = `<div class="am-warranty-block am-warranty-block--${escapeHtml(wt.tier)}"><div class="am-warranty-block__text"><div class="am-warranty-block__main">${warrantyMain}</div></div><div class="am-warranty-block__badge">${escapeHtml(wt.label)}</div></div>`;
         } else {
             expiryHtml = `<div class="am-product-empty-bar">${escapeHtml(this._t('productEmptyExpiry', '暂无到期或续费信息'))}</div>`;
         }
@@ -19222,7 +19383,27 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         // v2.4.1：种草资产尚未购入，没有实际成本——成本 section（暂挂「暂无成本信息」空态条）在 wishlist 状态不渲染；
         // 价格趋势 section 紧跟基础区出现。
         const costSectionHtml = isWish ? '' : `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionCost', '成本'))}</div>${costRows}</section>`;
-         return `<div class="am-product-card am-formal-product-card" data-product-id="${escapeHtml(asset.id)}"><button type="button" class="am-product-card__close" data-formal-detail-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}">×</button><div class="am-product-card__status" style="background:color-mix(in srgb, ${status.color} 14%, transparent);color:${status.color};"><span class="am-product-card__status-dot" style="background:${status.color};"></span>${escapeHtml(this._t(badgeKey, asset.status))}</div><div class="am-product-card__header"><div class="am-product-card__cover am-product-card__cover--framed">${coverContent}</div><div class="am-product-card__head-main"><div class="am-product-card__cat-chip">${groupLabel}</div><div class="am-product-card__name">${escapeHtml(asset.name)}</div>${tagsHtml ?`<div class="am-product-card__tags">${tagsHtml}</div>`: ''}</div>${costsHtml}</div><div class="am-product-card__body"><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>${wishlistJourneyHtml}${costSectionHtml}${heartbeatSectionHtml}${priceSectionHtml}${costGoalHtml}${expirySectionHtml}${maintSectionHtml}${notesSectionHtml}</div><div class="am-product-card__actions am-fpc-actions">${wishlistPriceBtn}${maintenancePill}<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button></div></div>`;
+        // v3.1.0：退役区块（仅退役时渲染）——摘要条 + 转让价格 + 退役备注，均取最近一次退役生命周期记录。
+        let retireSectionHtml = '';
+        if (isRetired) {
+            const retireEvents = (Array.isArray(vm.lifecycleEvents) ? vm.lifecycleEvents : [])
+                .filter(event => event && event.kind === 'retired' && !event.voidedAt)
+                .slice()
+                .sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')));
+            const retireEvent = retireEvents[0] || null;
+            const saleEventId = retireEvent && retireEvent.details ? retireEvent.details.saleFinancialEventId : null;
+            const saleFinancial = saleEventId
+                ? (this._formalDomainSnapshot().financialEvents || []).find(event => event && event.id === saleEventId && !event.voidedAt)
+                : null;
+            const retireNote = retireEvent && retireEvent.details ? String(retireEvent.details.note || '').trim() : '';
+            retireSectionHtml = this._renderFormalRetireSectionHtml(asset, vm, row,
+                (saleFinancial ? row(this._t('physicalSaleFieldPrice', '转让价格'), fmt(saleFinancial.amountMinor)) : '')
+                + (retireNote
+                    ? row(this._t('retireNoteLabel', '退役备注'),
+                        `<span class="am-workflow-item__note--md">${this._renderAssetNotesInlineHtml(escapeHtml(retireNote))}</span>`)
+                    : ''));
+        }
+         return `<div class="am-product-card am-formal-product-card" data-product-id="${escapeHtml(asset.id)}"><button type="button" class="am-product-card__close" data-formal-detail-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}">×</button><div class="am-product-card__status" style="background:color-mix(in srgb, ${status.color} 14%, transparent);color:${status.color};"><span class="am-product-card__status-dot" style="background:${status.color};"></span>${escapeHtml(this._t(badgeKey, asset.status))}</div><div class="am-product-card__header"><div class="am-product-card__cover am-product-card__cover--framed">${coverContent}</div><div class="am-product-card__head-main"><div class="am-product-card__cat-chip">${groupLabel}</div><div class="am-product-card__name">${escapeHtml(asset.name)}</div>${tagsHtml ?`<div class="am-product-card__tags">${tagsHtml}</div>`: ''}</div>${costsHtml}</div><div class="am-product-card__body"><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>${retireSectionHtml}${wishlistJourneyHtml}${costSectionHtml}${heartbeatSectionHtml}${priceSectionHtml}${costGoalHtml}${expirySectionHtml}${maintSectionHtml}${notesSectionHtml}</div><div class="am-product-card__actions am-fpc-actions">${wishlistPriceBtn}${maintenancePill}<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button></div></div>`;
     }
 
     /**
@@ -19237,39 +19418,51 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
      */
     _renderVirtualProductCardInner(asset, vm, status, text, row, tagsHtml) {
         const isWish = asset.status === 'wishlist';
+        const isRetired = asset.status === 'retired';
+        // v3.1.0：退役后时间停在退役日——服役天数与最终日均不再随今天变化。
+        const retireInfo = this._formalRetireInfo(asset, vm);
         const isSubscription = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION;
         const currency = asset.currency || 'CNY';
         const fmt = minor => formatAmountMinor(minor == null ? 0 : minor, currency);
         const acqMinor = vm.projection && vm.projection.acquisition ? vm.projection.acquisition.amountMinor : null;
         const fin = vm.projection ? vm.projection.financials : null;
         const netMinor = fin ? fin.netAmountMinor : null;
-        const companionDays = (!isWish && asset.acquiredOn) ? daysBetween(asset.acquiredOn, todayISO()) : null;
+        const companionDays = (!isWish && asset.acquiredOn) ? daysBetween(asset.acquiredOn, this._formalCompanionEndDate(asset, retireInfo)) : null;
         // 订阅日均按当前周期起止计算（含两端），与列表卡/汇总/报表同一 helper；买断走旧摊销口径。
-        const dailyCalc = (!isWish && fin) ? formalDailyAmountMinor({
-            kind: asset.kind,
-            acquiredOn: asset.acquiredOn,
-            cashNetAmountMinor: fin.netAmountMinor,
-            referenceDate: todayISO(),
-            subscription: vm.projection ? vm.projection.subscription : null,
-            financialEvents: isSubscription ? (this._formalDomainSnapshot().financialEvents || []).filter(event => event && event.assetId === asset.id) : [],
-        }) : null;
-        const dailyMinor = (dailyCalc && (dailyCalc.basis === 'period' || (companionDays != null && companionDays > 0))) ? dailyCalc.amountMinor : null;
-        const dailySourceKey = dailyCalc && dailyCalc.basis === 'period' ? 'productDailySourcePeriod' : 'productDailySourceNormal';
+        // v3.1.0：退役后一律改「最终日均」= 净成本 / 服役天数（basis 'service'），不再按当前账期计算。
+        const dailyCalc = (!isWish && fin)
+            ? (isRetired && retireInfo.serviceDays != null
+                ? { amountMinor: retireInfo.finalDailyMinor, basis: 'service' }
+                : formalDailyAmountMinor({
+                    kind: asset.kind,
+                    acquiredOn: asset.acquiredOn,
+                    cashNetAmountMinor: fin.netAmountMinor,
+                    referenceDate: this._formalCompanionEndDate(asset, retireInfo),
+                    subscription: vm.projection ? vm.projection.subscription : null,
+                    financialEvents: isSubscription ? (this._formalDomainSnapshot().financialEvents || []).filter(event => event && event.assetId === asset.id) : [],
+                }))
+            : null;
+        const dailyMinor = (dailyCalc && (dailyCalc.basis === 'period' || dailyCalc.basis === 'service' || (companionDays != null && companionDays > 0))) ? dailyCalc.amountMinor : null;
+        const dailySourceKey = dailyCalc && dailyCalc.basis === 'period' ? 'productDailySourcePeriod'
+            : (dailyCalc && dailyCalc.basis === 'service' ? 'productDailySourceService' : 'productDailySourceNormal');
         const perDay = ' / ' + escapeHtml(this._t('daysUnit', '天'));
         const groupLabel = escapeHtml(this._t('displayGroupVirtual', '虚拟'));
         const subKindLabel = isSubscription ? this._t('virtualKindSubscription', '虚拟·订阅') : this._t('virtualKindPerpetual', '虚拟·买断');
         // v1.2：虚拟订阅过期时右上角状态徽章显示「已过期」，不再误显「服役中」（与列表卡灰点口径一致）。
+        // v3.1.0：退役优先——此前虚拟卡（订阅 / 买断）退役后徽章仍显示「服役中」，现统一为「已退役」。
         const _vsub = vm.projection ? vm.projection.subscription : null;
-        const badgeKey = isWish ? 'productStatusWishlist' : (_vsub && _vsub.state === 'expired' ? 'badgeExpired' : 'productStatusActive');
+        const badgeKey = isWish ? 'productStatusWishlist'
+            : (isRetired ? 'productStatusRetired' : (_vsub && _vsub.state === 'expired' ? 'badgeExpired' : 'productStatusActive'));
         const wishlistCreatedDate = isWish ? String(asset.createdAt || asset.updatedAt || '').slice(0, 10) : '';
-        // v1.2：虚拟订阅过期时状态徽章改灰色（与列表卡灰点一致），有效期内才彩色。
-        if (!isWish && _vsub && _vsub.state === 'expired') status = Object.assign({}, status, { color: '#909399' });
-        const costsHtml = isWish ? '' : `<div class="am-product-card__costs"><div class="am-product-card__price">${fmt(acqMinor)}</div>${this._cnyApproxHtml(acqMinor, currency)}${dailyMinor != null ?`<div class="am-product-card__daily">${fmt(dailyMinor)}${perDay}</div>`: ''}</div>`;
+        // v1.2：虚拟订阅过期时状态徽章改灰色（与列表卡灰点一致），有效期内才彩色。v3.1.0：退役同为灰色。
+        if (!isWish && (isRetired || (_vsub && _vsub.state === 'expired'))) status = Object.assign({}, status, { color: '#909399' });
+        const costsHtml = isWish ? '' : `<div class="am-product-card__costs"><div class="am-product-card__price">${fmt(acqMinor)}</div>${this._cnyApproxHtml(acqMinor, currency)}${isRetired ? this._renderServicePillHtml(retireInfo) : (dailyMinor != null ?`<div class="am-product-card__daily">${fmt(dailyMinor)}${perDay}</div>`: '')}</div>`;
         const accountLabel = isSubscription ? (asset.details && asset.details.accountLabel) : (asset.details && asset.details.licenseAccountLabel);
         const baseRows = row(this._t('productDetailType', '类型'), escapeHtml(subKindLabel))
             + (wishlistCreatedDate ? row(this._t('wishlistPlantedDate', '种草日期'), escapeHtml(wishlistCreatedDate)) : '')
             + (asset.acquiredOn ? row(this._t('productDetailStartDate', '开始日期'), escapeHtml(asset.acquiredOn)) : '')
-            + (companionDays != null ? row(this._t('productMetricDays', '陪伴'), `${companionDays} ${escapeHtml(this._t('daysUnit', '天'))}`) : '')
+            // v3.1.0：退役后服役时长在「退役」区块展示，这里不再重复「陪伴」行。
+            + (companionDays != null && !isRetired ? row(this._t('productMetricDays', '陪伴'), `${companionDays} ${escapeHtml(this._t('daysUnit', '天'))}`) : '')
             + (accountLabel ? row(this._t('productDetailAccount', '账号'), escapeHtml(accountLabel)) : '');
         const costRows = isWish
             ? `<div class="am-product-empty-bar">${escapeHtml(this._t('productEmptyCost', '暂无成本信息'))}</div>`
@@ -19362,7 +19555,8 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             // 最新一期结束日之后到今天（含今天）都没有周期覆盖的天数。
             const trailingDays = latestPeriod ? gapDaysBetween(latestPeriod.endDate, addBusinessDays(todayText, 1)) : 0;
             let leadingHtml = '';
-            if (trailingDays > 0) {
+            // v3.1.0：已退役的订阅不再给「停用 / 待续订 N 天 · 续订」入口——续订是在役动作，想继续用先「重新启用」。
+            if (trailingDays > 0 && !isRetired) {
                 const autoRenewOn = !!(asset.details && asset.details.autoRenew);
                 const trailingLabel = this._t(autoRenewOn ? 'subscriptionHistoryPendingDays' : 'subscriptionHistoryGapDays',
                     autoRenewOn ? '待续订 {n} 天' : '停用 {n} 天').replace('{n}', String(trailingDays));
@@ -19386,10 +19580,31 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
          const priceSectionHtml = isWish ? this._renderWishlistPriceSectionHtml(asset) : '';
         const wishlistPriceBtn = isWish ? `<button type="button" class="am-fpc-pill" data-wishlist-update-price>${escapeHtml(this._t('wishlistUpdatePrice', '更新价格'))}</button>` : '';
         // v2.4.1：种草资产无到期/自动续费概念——到期 section 在 wishlist 状态不渲染。
-        const expirySectionHtml = isWish ? '' : `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionExpiry', '到期'))}</div>${expiryHtml}</section>`;
+        // v3.1.0：退役后「到期状态 / 倒计时」与「已退役」相互矛盾（买断则是「永久·无到期」空态条），
+        // 到期 section 改由「退役」区块承接：订阅 = 到期日（期内退役 / 已到期）+ 自动续费记录开关与提醒。
+        const expirySectionHtml = (isWish || isRetired) ? '' : `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionExpiry', '到期'))}</div>${expiryHtml}</section>`;
+        // v3.1.0：退役区块（仅退役时渲染）。
+        let retireSectionHtml = '';
+        if (isRetired) {
+            let kindRows = '';
+            let hint = null;
+            if (isSubscription) {
+                const expiryOn = vm.projection ? vm.projection.expiryOn : null;
+                const autoRenewOn = !!(asset.details && asset.details.autoRenew);
+                // 退役发生在最后一期结束之前 → 这一期已付费（期内退役）；否则最后一期已到期。
+                const midPeriod = !!(expiryOn && retireInfo.retiredOn && expiryOn > retireInfo.retiredOn);
+                kindRows = row(this._t('productDetailExpiryDate', '到期日'), expiryOn
+                    ? `${escapeHtml(expiryOn)} <span class="am-fpc-badge am-fpc-badge--${midPeriod ? 'permanent' : 'expired'}">${escapeHtml(this._t(midPeriod ? 'retireExpiryMidPeriod' : 'retireExpiryEnded', midPeriod ? '期内退役' : '已到期'))}</span>`
+                    : '—')
+                    + `<div class="am-product-detail-row"><span>${escapeHtml(this._t('formFieldAutoRenew', '自动续费'))}</span><strong><button type="button" class="am-product-link-btn am-retire-autorenew ${autoRenewOn ? 'am-retire-autorenew--on' : 'am-retire-autorenew--off'}" data-retire-auto-renew>${escapeHtml(this._t(autoRenewOn ? 'retireAutoRenewOn' : 'retireAutoRenewOff', autoRenewOn ? '仍开启' : '已关闭'))}</button></strong></div>`;
+                // 退役了但自动续费记录仍为开启——插件改不了服务商设置，这里提醒用户去确认取消，避免继续扣费。
+                if (autoRenewOn) hint = { tone: 'warning', text: this._t('retireAutoRenewHint', '自动续费仍为开启，请确认已在服务商处取消。') };
+            }
+            retireSectionHtml = this._renderFormalRetireSectionHtml(asset, vm, row, kindRows, hint);
+        }
         // v2.4.1：种草资产尚未购入，没有实际成本——成本 section 在 wishlist 状态不渲染；价格趋势 section 紧跟基础区出现。
         const costSectionHtml = isWish ? '' : `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionCost', '成本'))}</div>${costRows}</section>`;
-         return `<div class="am-product-card am-formal-product-card" data-product-id="${escapeHtml(asset.id)}"><button type="button" class="am-product-card__close" data-formal-detail-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}">×</button><div class="am-product-card__status" style="background:color-mix(in srgb, ${status.color} 14%, transparent);color:${status.color};"><span class="am-product-card__status-dot" style="background:${status.color};"></span>${escapeHtml(this._t(badgeKey, asset.status))}</div><div class="am-product-card__header"><div class="am-product-card__cover am-product-card__cover--framed">${coverContent}</div><div class="am-product-card__head-main"><div class="am-product-card__cat-chip">${groupLabel}</div><div class="am-product-card__name">${escapeHtml(asset.name)}</div>${tagsHtml ?`<div class="am-product-card__tags">${tagsHtml}</div>`: ''}</div>${costsHtml}</div><div class="am-product-card__body"><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>${wishlistJourneyHtml}${costSectionHtml}${heartbeatSectionHtml}${priceSectionHtml}${expirySectionHtml}${historySection}${notesSectionHtml}</div><div class="am-product-card__actions am-fpc-actions">${wishlistPriceBtn}<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button></div></div>`;
+         return `<div class="am-product-card am-formal-product-card" data-product-id="${escapeHtml(asset.id)}"><button type="button" class="am-product-card__close" data-formal-detail-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}">×</button><div class="am-product-card__status" style="background:color-mix(in srgb, ${status.color} 14%, transparent);color:${status.color};"><span class="am-product-card__status-dot" style="background:${status.color};"></span>${escapeHtml(this._t(badgeKey, asset.status))}</div><div class="am-product-card__header"><div class="am-product-card__cover am-product-card__cover--framed">${coverContent}</div><div class="am-product-card__head-main"><div class="am-product-card__cat-chip">${groupLabel}</div><div class="am-product-card__name">${escapeHtml(asset.name)}</div>${tagsHtml ?`<div class="am-product-card__tags">${tagsHtml}</div>`: ''}</div>${costsHtml}</div><div class="am-product-card__body"><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>${retireSectionHtml}${wishlistJourneyHtml}${costSectionHtml}${heartbeatSectionHtml}${priceSectionHtml}${expirySectionHtml}${historySection}${notesSectionHtml}</div><div class="am-product-card__actions am-fpc-actions">${wishlistPriceBtn}<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button></div></div>`;
     }
 
     /**
@@ -19405,13 +19620,16 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
      */
     _renderPrepaidProductCardInner(asset, vm, status, text, row, tagsHtml) {
         const isWish = asset.status === 'wishlist';
+        const isRetired = asset.status === 'retired';
+        // v3.1.0：退役后时间停在退役日——服役天数与最终日均不再随今天变化。
+        const retireInfo = this._formalRetireInfo(asset, vm);
         const isAmount = asset.kind === FORMAL_ASSET_KIND.PREPAID_AMOUNT;
         const currency = asset.currency || 'CNY';
         const fmt = minor => formatAmountMinor(minor == null ? 0 : minor, currency);
         const acqMinor = vm.projection && vm.projection.acquisition ? vm.projection.acquisition.amountMinor : null;
         const fin = vm.projection ? vm.projection.financials : null;
         const netMinor = fin ? fin.netAmountMinor : null;
-        const companionDays = (!isWish && asset.acquiredOn) ? daysBetween(asset.acquiredOn, todayISO()) : null;
+        const companionDays = (!isWish && asset.acquiredOn) ? daysBetween(asset.acquiredOn, this._formalCompanionEndDate(asset, retireInfo)) : null;
         const dailyMinor = (!isWish && fin && companionDays != null && companionDays >= 0) ? Math.ceil(fin.netAmountMinor / Math.max(1, companionDays + 1)) : null;
         const perDay = ' / ' + escapeHtml(this._t('daysUnit', '天'));
         const groupLabel = escapeHtml(this._t('displayGroupPrepaid', '预付'));
@@ -19422,9 +19640,12 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const openingCount = prepaid && Number.isSafeInteger(prepaid.openingCount) ? prepaid.openingCount : 0;
         const unitLabel = (prepaid && prepaid.unitLabel) || this._t('prepaidDefaultUnit', '次');
         // Header right: 购买成本 (big) + grey pill = 单次成本 (count) or 日均 (amount). No empty pill.
+        // v3.1.0：退役后胶囊统一为「服役 N 天」——日均 / 单次成本是在役视角的指标。
         let unitPillHtml = '';
         if (!isWish) {
-            if (!isAmount && openingCount > 0 && Number.isSafeInteger(acqMinor)) {
+            if (isRetired) {
+                unitPillHtml = this._renderServicePillHtml(retireInfo);
+            } else if (!isAmount && openingCount > 0 && Number.isSafeInteger(acqMinor)) {
                 unitPillHtml = `<div class="am-product-card__daily">${fmt(Math.ceil(acqMinor / openingCount))}/${escapeHtml(unitLabel)}</div>`;
             } else if (isAmount && dailyMinor != null) {
                 unitPillHtml = `<div class="am-product-card__daily">${fmt(dailyMinor)}${perDay}</div>`;
@@ -19436,20 +19657,26 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const expiresOn = asset.details && asset.details.expiresOn;
         let expiryValue;
         if (expiresOn) {
-            const daysLeft = daysUntil(expiresOn, todayISO());
-            const badge = formatRemainingBadge(daysLeft, 'subscription', (k, fb) => this._t(k, fb));
-            expiryValue = `${escapeHtml(expiresOn)} <span class="am-fpc-badge am-fpc-badge--${escapeHtml(badge.tier)}">${escapeHtml(badge.label)}</span>`;
+            if (isRetired) {
+                // v3.1.0：退役后不再倒计时——有效期只留日期（到期与否的来龙去脉见「退役」区块）。
+                expiryValue = escapeHtml(expiresOn);
+            } else {
+                const daysLeft = daysUntil(expiresOn, todayISO());
+                const badge = formatRemainingBadge(daysLeft, 'subscription', (k, fb) => this._t(k, fb));
+                expiryValue = `${escapeHtml(expiresOn)} <span class="am-fpc-badge am-fpc-badge--${escapeHtml(badge.tier)}">${escapeHtml(badge.label)}</span>`;
+            }
         } else {
             expiryValue = text(null);
         }
         // v2.4.1：种草资产无开通日期/有效期/商户概念——基础区仅保留类型行。
+        // v3.1.0：退役后服役时长在「退役」区块展示，基础区不再重复「陪伴」行。
         const baseRows = row(this._t('productDetailType', '类型'), escapeHtml(kindLabel))
             + (wishlistCreatedDate ? row(this._t('wishlistPlantedDate', '种草日期'), escapeHtml(wishlistCreatedDate)) : '')
             + (isWish ? ''
                 : (asset.acquiredOn ? row(this._t('formFieldAcquiredOn', '开通日期'), escapeHtml(asset.acquiredOn)) : '')
                     + row(this._t('formFieldExpiresOn', '有效期'), expiryValue)
                     + row(this._t('formFieldProvider', '商户名称'), provider ? escapeHtml(provider) : escapeHtml(this._t('merchantEmpty', '未填写商户')))
-                    + (companionDays != null ? row(this._t('productMetricDays', '陪伴'), `${companionDays} ${escapeHtml(this._t('daysUnit', '天'))}`) : ''));
+                    + (companionDays != null && !isRetired ? row(this._t('productMetricDays', '陪伴'), `${companionDays} ${escapeHtml(this._t('daysUnit', '天'))}`) : ''));
         // Cost section: 购买成本 / 净成本 / 单次成本(count, 0 次 → '—').
         let unitCostRowHtml = '';
         if (!isAmount) {
@@ -19468,7 +19695,11 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             const heroLabel = isAmount ? this._t('prepaidBalance', '余额') : this._t('prepaidRemainingCount', '剩余次数');
             const remainingValue = isAmount ? prepaid.balanceAmountMinor : prepaid.remainingCount;
             const exhausted = Number.isSafeInteger(remainingValue) && remainingValue <= 0;
-            const heroHtml = `<div class="am-prepaid-hero"><div class="am-prepaid-hero__label">${escapeHtml(heroLabel)}</div><div class="am-prepaid-hero__value">${heroValue}</div>${exhausted ?`<div class="am-prepaid-hero__exhausted">${escapeHtml(this._t('prepaidExhausted', '已耗尽'))}</div>`: ''}</div>`;
+            // v3.1.0：退役后 hero 由主题蓝转中性灰，并在数值下注明「已随退役保留」（已耗尽仍显示已耗尽）。
+            const heroStateHtml = exhausted
+                ? `<div class="am-prepaid-hero__exhausted">${escapeHtml(this._t('prepaidExhausted', '已耗尽'))}</div>`
+                : (isRetired ? `<div class="am-prepaid-hero__kept">${escapeHtml(this._t('prepaidRetiredKept', '已随退役保留，流水未清零'))}</div>` : '');
+            const heroHtml = `<div class="am-prepaid-hero${isRetired ? ' am-prepaid-hero--retired' : ''}"><div class="am-prepaid-hero__label">${escapeHtml(heroLabel)}</div><div class="am-prepaid-hero__value">${heroValue}</div>${heroStateHtml}</div>`;
             const domain = this._formalDomainSnapshot();
             const txns = (Array.isArray(domain.prepaidTransactions) ? domain.prepaidTransactions : [])
                 .filter(txn => txn && txn.assetId === asset.id && !txn.voidedAt)
@@ -19479,12 +19710,28 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             const timelineHtml = txns.length
                 ? `<div class="am-product-timeline">${txns.map(txn => { const ev = txn.financialEventId ? finById.get(txn.financialEventId) : null; const isOut = txn.direction === 'outflow'; const sign = isOut ? '-' : '+'; const amountStr = isAmount ?`${sign}${fmt(ev && Number.isSafeInteger(ev.amountMinor) ? ev.amountMinor : 0)}`:`${sign}${Number.isSafeInteger(txn.count) ? txn.count : 0} ${escapeHtml(unitLabel)}`; return`<div class="am-product-timeline__item"><span class="am-product-timeline__dot am-product-timeline__dot--${isOut ? 'out' : 'in'}"></span><div class="am-product-timeline__main"><div class="am-product-timeline__range">${escapeHtml(txnTypeLabel(txn.type))}${txn.note ? `· ${escapeHtml(txn.note)}` : ''}</div><div class="am-product-timeline__meta"><span class="am-product-timeline__kind">${escapeHtml(txn.effectiveDate || '—')}</span><span class="am-product-timeline__amount am-product-timeline__amount--${isOut ? 'out' : 'in'}">${amountStr}</span></div></div></div>`; }).join('')}</div>`
                 : `<div class="am-product-empty-bar">${escapeHtml(this._t('prepaidNoTransactions', '暂无预付流水'))}</div>`;
-            const quickButtons = isAmount
+            // v3.1.0：退役后不再提供充值 / 消费 / 退款 / 校正快捷操作（这些是在役视角的动作）；流水时间线保留，
+            // 确需补记（如退役后退款）时走底部「预付流水」入口，数据路径不变。
+            const quickButtons = isRetired ? '' : (isAmount
                 ? `<button type="button" class="am-fpc-pill" data-prepaid-quick="charge">${escapeHtml(this._t('prepaidCharge', '充值'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="consume">${escapeHtml(this._t('prepaidConsume', '消费'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="refund">${escapeHtml(this._t('prepaidRefund', '退款'))}</button>`
-                : `<button type="button" class="am-fpc-pill" data-prepaid-quick="countConsume">${escapeHtml(this._t('prepaidConsume', '消费'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="countAdjust">${escapeHtml(this._t('prepaidAdjust', '校正'))}</button>`;
-            prepaidSectionHtml = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionPrepaid', '预付权益'))}</div>${heroHtml}${timelineHtml}<div class="am-fpc-actions am-prepaid-quick">${quickButtons}</div></section>`;
+                : `<button type="button" class="am-fpc-pill" data-prepaid-quick="countConsume">${escapeHtml(this._t('prepaidConsume', '消费'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="countAdjust">${escapeHtml(this._t('prepaidAdjust', '校正'))}</button>`);
+            prepaidSectionHtml = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionPrepaid', '预付权益'))}</div>${heroHtml}${timelineHtml}${quickButtons ?`<div class="am-fpc-actions am-prepaid-quick">${quickButtons}</div>`: ''}</section>`;
         }
-        const ledgerPill = isWish ? '' : `<button type="button" class="am-fpc-pill" data-formal-prepaid>${escapeHtml(this._t('menuPrepaidTx', '💳 预付流水'))}</button>`;
+        // v3.1.0：退役区块（仅退役时渲染）——摘要条；仍有剩余余额 / 次数时追加提示行（余额投影是实时值，
+        // 退役后补记流水仍会变化，故措辞为「剩余」而非「退役时」）。
+        let retireSectionHtml = '';
+        if (isRetired) {
+            const remainingValue = prepaid ? Number(isAmount ? prepaid.balanceAmountMinor : prepaid.remainingCount) : NaN;
+            const left = Number.isSafeInteger(remainingValue) && remainingValue > 0;
+            const hint = left ? {
+                tone: 'warning',
+                text: isAmount
+                    ? this._t('retirePrepaidAmountLeft', '剩余 {amount} 未用完，余额与流水已随退役保留。', { amount: formatAmountMinor(remainingValue, currency) })
+                    : this._t('retirePrepaidCountLeft', '剩余 {n} 次未使用，次数与流水已随退役保留。', { n: remainingValue }),
+            } : null;
+            retireSectionHtml = this._renderFormalRetireSectionHtml(asset, vm, row, '', hint);
+        }
+        const ledgerPill = isWish ? '' : `<button type="button" class="am-fpc-pill" data-formal-prepaid>${escapeHtml(this._t('menuPrepaidTx', '预付流水'))}</button>`;
         const coverContent = this.renderAssetCoverContent(asset, '📦', 'am-product-card__cover-image', 'am-product-card__cover-fallback');
         const notesSectionHtml = this._renderAssetNotesSectionHtml(asset);
         // v2.4.1 阶段3：种草详情卡专属——价格趋势 section（成本之后）+ 底部「更新价格」入口；非 wishlist 不渲染。
@@ -19495,7 +19742,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const wishlistPriceBtn = isWish ? `<button type="button" class="am-fpc-pill" data-wishlist-update-price>${escapeHtml(this._t('wishlistUpdatePrice', '更新价格'))}</button>` : '';
         // v2.4.1：种草资产尚未购入，没有实际成本——成本 section 在 wishlist 状态不渲染；价格趋势 section 紧跟基础区出现。
         const costSectionHtml = isWish ? '' : `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionCost', '成本'))}</div>${costRows}</section>`;
-         return `<div class="am-product-card am-formal-product-card" data-product-id="${escapeHtml(asset.id)}"><button type="button" class="am-product-card__close" data-formal-detail-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}">×</button><div class="am-product-card__status" style="background:color-mix(in srgb, ${status.color} 14%, transparent);color:${status.color};"><span class="am-product-card__status-dot" style="background:${status.color};"></span>${escapeHtml(this._t(badgeKey, asset.status))}</div><div class="am-product-card__header"><div class="am-product-card__cover am-product-card__cover--framed">${coverContent}</div><div class="am-product-card__head-main"><div class="am-product-card__cat-chip">${groupLabel}</div><div class="am-product-card__name">${escapeHtml(asset.name)}</div>${tagsHtml ?`<div class="am-product-card__tags">${tagsHtml}</div>`: ''}</div>${costsHtml}</div><div class="am-product-card__body"><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>${wishlistJourneyHtml}${costSectionHtml}${heartbeatSectionHtml}${priceSectionHtml}${prepaidSectionHtml}${notesSectionHtml}</div><div class="am-product-card__actions am-fpc-actions">${wishlistPriceBtn}${ledgerPill}<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button></div></div>`;
+         return `<div class="am-product-card am-formal-product-card" data-product-id="${escapeHtml(asset.id)}"><button type="button" class="am-product-card__close" data-formal-detail-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}">×</button><div class="am-product-card__status" style="background:color-mix(in srgb, ${status.color} 14%, transparent);color:${status.color};"><span class="am-product-card__status-dot" style="background:${status.color};"></span>${escapeHtml(this._t(badgeKey, asset.status))}</div><div class="am-product-card__header"><div class="am-product-card__cover am-product-card__cover--framed">${coverContent}</div><div class="am-product-card__head-main"><div class="am-product-card__cat-chip">${groupLabel}</div><div class="am-product-card__name">${escapeHtml(asset.name)}</div>${tagsHtml ?`<div class="am-product-card__tags">${tagsHtml}</div>`: ''}</div>${costsHtml}</div><div class="am-product-card__body"><section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>${retireSectionHtml}${wishlistJourneyHtml}${costSectionHtml}${heartbeatSectionHtml}${priceSectionHtml}${prepaidSectionHtml}${notesSectionHtml}</div><div class="am-product-card__actions am-fpc-actions">${wishlistPriceBtn}${ledgerPill}<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button></div></div>`;
     }
 
     /** Minimal read-only detail for strict formal-v1 assets. */
@@ -20514,6 +20761,11 @@ const subscriptionAutoRenewChecked = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SU
         workflow('[data-formal-sale]', () => this.openPhysicalSaleSheet(asset.id));
         workflow('[data-formal-prepaid-adjust]', () => this.openPrepaidAdjustSheet(asset.id));
         workflow('[data-formal-prepaid-outflow]', () => this.openPrepaidOutflowSheet(asset.id));
+        // v3.1.0：退役区块——「重新启用」与自动续费记录开关（闭包直绑，不走委托；仅退役卡才渲染这些节点）。
+        const reactivateButton = node.querySelector('[data-formal-reactivate]');
+        if (reactivateButton) reactivateButton.onclick = () => this._reactivateFromCard(asset.id, host);
+        const retireAutoRenewButton = node.querySelector('[data-retire-auto-renew]');
+        if (retireAutoRenewButton) retireAutoRenewButton.onclick = () => this._toggleRetiredAutoRenewFromCard(asset, host);
         // v2.7.0：备注内笔记链接（[标题](siyuan://blocks/<id>)）点击直达对应笔记；
         // 与「笔记关联」行同一 _jumpToBlock 路径（闭包直绑，不走委托）。
         node.querySelectorAll('.am-note-link[data-note-block-id]').forEach(linkEl => {
@@ -22487,18 +22739,26 @@ closeProductCard() {
         if (!isWishlist && projection.financials) {
             const net = Number(projection.financials.netAmountMinor);
             if (Number.isFinite(net)) {
-                // 订阅日均按当前周期起止计算（含两端）；其余 kind 与无周期/付款缺失走旧摊销口径。
-                // 卡片历史用 recorded net 作分子，subscription 无现金外事件故 recorded===cash，周期口径不受影响。
-                const daily = formalDailyAmountMinor({
-                    kind: asset.kind,
-                    acquiredOn: asset.acquiredOn || todayISO(),
-                    cashNetAmountMinor: net,
-                    referenceDate: todayISO(),
-                    subscription: projection.subscription,
-                    financialEvents: (this._formalDomainSnapshot().financialEvents || []).filter(event => event && event.assetId === asset.id),
-                });
-                dailyMinor = daily.amountMinor;
-                dailyBasis = daily.basis;
+                if (asset.status === ASSET_STATUS.RETIRED) {
+                    // v3.1.0：退役资产日均冻结在退役日——最终日均 = 净成本 / 服役天数，不再随今天稀释
+                    //（此前退役越久日均越小，像是在「越放越便宜」）。口径与产品卡「退役」区块一致。
+                    const retireInfo = this._formalRetireInfo(asset, { projection: projection });
+                    dailyMinor = retireInfo && retireInfo.finalDailyMinor != null ? retireInfo.finalDailyMinor : null;
+                    dailyBasis = 'service';
+                } else {
+                    // 订阅日均按当前周期起止计算（含两端）；其余 kind 与无周期/付款缺失走旧摊销口径。
+                    // 卡片历史用 recorded net 作分子，subscription 无现金外事件故 recorded===cash，周期口径不受影响。
+                    const daily = formalDailyAmountMinor({
+                        kind: asset.kind,
+                        acquiredOn: asset.acquiredOn || todayISO(),
+                        cashNetAmountMinor: net,
+                        referenceDate: todayISO(),
+                        subscription: projection.subscription,
+                        financialEvents: (this._formalDomainSnapshot().financialEvents || []).filter(event => event && event.assetId === asset.id),
+                    });
+                    dailyMinor = daily.amountMinor;
+                    dailyBasis = daily.basis;
+                }
             }
         }
         const expiryOn = projection.expiryOn || (vm.important && vm.important.date) || null;
@@ -22508,7 +22768,9 @@ closeProductCard() {
         // 否则刚续订完，卡片仍显示「N 天后到期 + 续订」，用户视角等于信息没更新。
         const subProj = projection.subscription;
         const renewedAhead = !!(subProj && subProj.latestPeriod && String(subProj.latestPeriod.startDate) > todayISO());
-        const badgeHtml = this._formalExpiryBadgeHtml(expiryOn, subState, asset.kind, renewedAhead);
+        // v3.1.0：实体已退役 → 徽章固定为灰色「已退役」，不再显示倒计时 / 待续订 / 已续订。
+        const isRetired = asset.status === ASSET_STATUS.RETIRED;
+        const badgeHtml = this._formalExpiryBadgeHtml(expiryOn, subState, asset.kind, renewedAhead, isRetired);
         // 需求5：状态点派生 retired > expired > active。过期判定复用上方 expiryOn（projection.expiryOn 或
         // vm.important 兜底——实物 projection.expiryOn 恒为 null，其保修截止日经 getFormalNextImportantDate
         // 的 warranty 兜底进入 expiryOn）。
@@ -22530,7 +22792,8 @@ closeProductCard() {
             ? this._renderAssetTagsReadonlyHtml(tagItems.slice(0, 3), Math.max(0, tagItems.length - 3))
             : '';
         // 需求3（D4/D5）：过期订阅无论 autoRenew 都给续订入口——pendingConfirmation 走「确认续订/不再续订」，expired 走「再次订阅」。
-        const showRenew = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION && (subState === 'expired' || subState === 'pendingConfirmation');
+        // v3.1.0：实体已退役的订阅不再给续订入口（续订是在役动作；回到在役走「重新启用」）。
+        const showRenew = !isRetired && asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION && (subState === 'expired' || subState === 'pendingConfirmation');
         const coverHtml = this.renderAssetCoverContent(asset, '📦', 'am-asset-item__cover-image', 'am-asset-item__cover-fallback');
         const categoryId = (vm.category && vm.category.id) || 'other';
         // 需求5：顶部价格一律为金额，非 CNY 保留 ≈¥ hint。
@@ -22538,7 +22801,8 @@ closeProductCard() {
         const cnyApproxHtml = approxRaw ? '<span class="am-cny-approx">' + escapeHtml(approxRaw) + '</span>' : '';
         // R2 项1：预付卡右下角「N 天后到期」已移除（标题行到期徽章已覆盖该信息），
         // prepaidDaysLeft 计算与返回字段一并清理。
-        return { vm, projection, isWishlist, group, groupLabel, value, remainingCount, perUseAmountMinor, balanceAmountMinor, dailyMinor, dailyBasis, expiryOn, subState, renewedAhead, badgeHtml, dotState, tagsHtml, showRenew, coverHtml, categoryId, cnyApproxHtml, costGoal: (!isWishlist && projection.costGoal) ? projection.costGoal : null };
+        // v3.1.0：目标日均价是在役推算，退役后卡片不再显示（isRetired 同步返回给渲染端）。
+        return { vm, projection, isWishlist, isRetired, group, groupLabel, value, remainingCount, perUseAmountMinor, balanceAmountMinor, dailyMinor, dailyBasis, expiryOn, subState, renewedAhead, badgeHtml, dotState, tagsHtml, showRenew, coverHtml, categoryId, cnyApproxHtml, costGoal: (!isWishlist && !isRetired && projection.costGoal) ? projection.costGoal : null };
     }
 
     /** 到期徽章（列表/矩阵卡内联兜底，算法等价 concat.js 解构的 formatRemainingBadge）。无到期 / 非法日期返回空串。
@@ -22548,8 +22812,12 @@ closeProductCard() {
      *  （今日过保 / N 天后过保），与订阅的「到期」文案区分；过期档实物同样改「已过保」，
      *  订阅维持「已过期」。
      *  v2.6.7 实验：renewedAhead（订阅存在未来周期，即已提前续订下期）→ 绿色「已续订」徽章
-     *  替代「N 天后到期」——当期虽未结束，但按旧口径显示临期 + 续订按钮会让用户以为没续上。 */
-    _formalExpiryBadgeHtml(expiryOn, subState, kind, renewedAhead) {
+     *  替代「N 天后到期」——当期虽未结束，但按旧口径显示临期 + 续订按钮会让用户以为没续上。
+     *  v3.1.0：retired（实体已退役）→ 一律灰色「已退役」。倒计时 / 待续订 / 已续订都是在役视角的信号，
+     *  退役后继续显示（如「85 天后到期」）会与「已退役」分组自相矛盾。「过期订阅视同退役」不在其列
+     *  （实体仍在役），仍按下方过期分支显示「已过期」。 */
+    _formalExpiryBadgeHtml(expiryOn, subState, kind, renewedAhead, retired) {
+        if (retired) return `<span class="am-card-badge am-card-badge--expired">${escapeHtml(this._t('productStatusRetired', '已退役'))}</span>`;
         if (!expiryOn) return '';
         if (subState === 'pendingConfirmation') {
             return `<span class="am-card-badge am-card-badge--soon">${escapeHtml(this._t('badgePendingRenewal', '待续订'))}</span>`;
@@ -22590,24 +22858,26 @@ closeProductCard() {
         const kind = asset.kind;
         const isPrepaidCount = kind === FORMAL_ASSET_KIND.PREPAID_COUNT;
         const isPrepaidAmount = kind === FORMAL_ASSET_KIND.PREPAID_AMOUNT;
+        const isRetired = !!data.isRetired;
         // 需求5：底部左侧按 kind 定制——次卡「剩余 N 次 · ¥X/次」、金额卡「剩余 ¥XX」、实物/订阅/买断「日均成本」。
+        // v3.1.0：三种底部统一为「标签 + 数值」结构（标签：日均 / 剩余），标签与数值在同列卡片里落在
+        // 同一水平线、同一左缘；次卡的「· ¥X/次」降为数值后的次要色后缀。日均前的趋势小图标移除
+        //（此前已被样式隐藏），数值不再被图标占位挤偏。
+        const statRow = (labelKey, labelFallback, valueHtml, extraHtml) => `<div class="am-asset-item__daily"><span class="am-asset-item__daily-label">${escapeHtml(this._t(labelKey, labelFallback))}</span><span class="am-asset-item__daily-text">${valueHtml}${extraHtml || ''}</span></div>`;
         let bottomLeftHtml;
         if (isPrepaidCount) {
-            const remainingLabel = this._t('cardPrepaidRemainingCount', '剩余 {n} 次').replace('{n}', String(Number(data.remainingCount) || 0));
+            const countValue = escapeHtml(`${Number(data.remainingCount) || 0} ${this._t('prepaidDefaultUnit', '次')}`);
             const perUseHtml = data.perUseAmountMinor != null
-                ? ' · ' + escapeHtml(formatAmountMinor(data.perUseAmountMinor, asset.currency)) + escapeHtml(this._t('cardPerUseUnit', '/次'))
+                ? `<span class="am-asset-item__daily-sub">${escapeHtml(' · ' + formatAmountMinor(data.perUseAmountMinor, asset.currency) + this._t('cardPerUseUnit', '/次'))}</span>`
                 : '';
-            // v2.6.7：次数权益数字改浅色（--muted），与其他卡片底部辅助信息同色调。
-            bottomLeftHtml = `<div class="am-asset-item__daily"><span class="am-asset-item__daily-text am-asset-item__daily-text--muted">${escapeHtml(remainingLabel)}${perUseHtml}</span></div>`;
+            bottomLeftHtml = statRow('cardStatRemaining', '剩余', countValue, perUseHtml);
         } else if (isPrepaidAmount) {
-            const balanceLabel = this._t('cardPrepaidRemainingAmount', '剩余 {amount}').replace('{amount}', formatAmountMinor(Number(data.balanceAmountMinor) || 0, asset.currency));
-            bottomLeftHtml = `<div class="am-asset-item__daily"><span class="am-asset-item__daily-text">${escapeHtml(balanceLabel)}</span></div>`;
+            bottomLeftHtml = statRow('cardStatRemaining', '剩余', escapeHtml(formatAmountMinor(Number(data.balanceAmountMinor) || 0, asset.currency)));
         } else {
             // v2.1：有目标日均价时左侧日均成本仍要显示（与右下目标进度并存，不再替换）
-            const dailyLabel = escapeHtml(this._t('formalDailyCost', '日均'));
             const perDay = escapeHtml(this._t('daysUnit', '天'));
-            const dailyValue = data.dailyMinor == null ? '—' : escapeHtml(formatAmountMinor(data.dailyMinor, asset.currency)) + '/' + perDay;
-            bottomLeftHtml = `<div class="am-asset-item__daily"><span class="am-card-daily-icon">📈</span><span class="am-asset-item__daily-label">${dailyLabel}</span><span class="am-asset-item__daily-text">${dailyValue}</span></div>`;
+            const dailyValue = data.dailyMinor == null ? '—' : escapeHtml(formatAmountMinor(data.dailyMinor, asset.currency) + '/' + perDay);
+            bottomLeftHtml = statRow('formalDailyCost', '日均', dailyValue);
         }
         // 需求5：底部右侧按 kind 定制——实物目标日均（与左日均并存，不再替换）、订阅续订入口；其余空白。
         // R2 项1：预付到期倒计时分支已移除——标题行到期徽章（含预付）已覆盖该信息，右下角不再冗余显示。
@@ -22618,7 +22888,8 @@ closeProductCard() {
             const cgText = cg.achieved
                 ? this._t('costGoalCompactAchieved', '目标 {amount} · 已达标').replace('{amount}', formatAmountMinor(cg.targetDailyAmountMinor, asset.currency))
                 : this._t('costGoalCompactRemaining', '目标 {amount} · 还需 {n} 天').replace('{amount}', formatAmountMinor(cg.targetDailyAmountMinor, asset.currency)).replace('{n}', String(cg.daysToTarget));
-            bottomRightHtml = `<div class="am-asset-item__daily am-asset-item__bottom-right am-card-costgoal ${cgCls}"><span class="am-card-daily-icon">🎯</span><span class="am-asset-item__daily-text">${escapeHtml(cgText)}</span></div>`;
+            // v3.1.0：目标日均前的靶心图标移除——颜色（主题色 / 达标绿）已足够表达状态。
+            bottomRightHtml = `<div class="am-asset-item__daily am-asset-item__bottom-right am-card-costgoal ${cgCls}"><span class="am-asset-item__daily-text">${escapeHtml(cgText)}</span></div>`;
         } else if (data.showRenew) {
             // 需求3（D4/D5）按钮分流：
             //   - pendingConfirmation（开自动续费到期未确认）→ 主「确认续订」(card-renew→openRenewSheet 预填 endDate+1) + 次「不再续订」(card-no-renew→关自动续费转 expired)
@@ -22629,7 +22900,7 @@ closeProductCard() {
             } else {
                 bottomRightHtml = `<button type="button" class="am-card-renew am-card-renew--muted" data-action="card-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionResubscribe', '再次订阅'))}</button>`;
             }
-        } else if (kind === FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION
+        } else if (!isRetired && kind === FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION
             && data.subState !== 'pendingConfirmation' && data.subState !== 'expired' && !data.renewedAhead) {
             // v2.6.7 实验（experiment/card-chips-subline）：在役订阅临期（剩余 ≤30 天，与「即将到期」
             // 黄色档同口径）在卡片右下角直接给「续订」——复用 card-renew 链路打开续期 sheet
@@ -22643,29 +22914,45 @@ closeProductCard() {
         // 需求5：类型 chip 移入标题行（紧跟状态点，即原「已过期」徽章位）；标签留在 meta 行右对齐，无标签不渲染空容器。
         // v2.6.7 实验（experiment/card-chips-subline）：类型 chip + 到期徽章移出名称行，放到名称下方
         // 独立 subline——标题行整行让给名称，长名称不再被 chip / 徽章 / 菜单挤压成省略号；
-        // 价格 meta 行随之自然下移到 subline 之下。矩阵视图 badge 仍在封面旁（nameBadge=''），subline 仅类型 chip。
+        // 价格 meta 行随之自然下移到 subline 之下。
+        // v3.1.0（矩阵视图模块位置统一）：同一行卡片里，名称 / 标签行 / 价格 / 分隔线 / 日均线必须各自
+        // 落在同一水平线。此前矩阵卡有两处随内容浮动——① 标签独占一行且会换行（有标签的卡整体下移）；
+        // ② 目标日均 / 续订按钮在分隔线下方时有时无（日均行高低不齐）。v1.5.0 起徽章与封面并排，窄卡里
+        // 两者还会互相挤压。现改为固定槽位：
+        //   封面行（封面 + 类型 chip；••• 在右上角）
+        //   → 名称（单行省略）→ 标签行（到期徽章 + 标签，恒一行，放不下的标签在右缘淡出）
+        //   → 价格 → [弹性空白] → 可选操作行（目标日均 / 续订，贴在分隔线之上）→ 分隔线 → 日均线（贴底）。
+        // 卡片为纵向 flex，可选操作行 margin-top:auto 吸收同行最高卡多出的高度，空白只留在一个地方。
+        // 列表视图结构不变：封面在左，名称 / subline（类型 chip + 徽章）/ meta（价格 + 标签）在右。
         const typechipHtml = `<span class="am-card-typechip am-card-typechip--${escapeHtml(data.group)}">${escapeHtml(data.groupLabel)}</span>`;
         const tagsHtml = data.tagsHtml ? `<div class="am-asset-item__tags">${data.tagsHtml}</div>` : '';
-        // v1.5.0：矩阵视图徽章改放封面右侧空白区（coverwrap = 封面 + 徽章横向并排），标签移到该行
-        // 正下方独立成行；名称行不再塞徽章，避免长名称被挤压成省略号。列表视图保持徽章在名称行、
-        // 标签在 meta 行。
         const matrix = !!(opts && opts.matrix);
         const rootCls = matrix ? 'am-asset-matrix' : 'am-asset-item';
-        const coverBlock = matrix
-            ? `<div class="am-asset-item__coverwrap"><div class="am-asset-item__cover">${data.coverHtml}</div>${data.badgeHtml}</div>`
-            : `<div class="am-asset-item__cover">${data.coverHtml}</div>`;
-        const nameBadge = matrix ? '' : data.badgeHtml;
-        const topTags = matrix ? tagsHtml : '';
-        const metaTags = matrix ? '' : tagsHtml;
-        const sublineHtml = `<div class="am-asset-item__subline">${typechipHtml}${nameBadge}</div>`;
-        return `<div class="${rootCls} am-formal-card am-asset-item--category-${escapeHtml(data.categoryId)}" data-id="${escapeHtml(asset.id)}" data-asset-card-id="${escapeHtml(asset.id)}" data-action="card">`
+        const openTag = `<div class="${rootCls} am-formal-card am-asset-item--category-${escapeHtml(data.categoryId)}" data-id="${escapeHtml(asset.id)}" data-asset-card-id="${escapeHtml(asset.id)}" data-action="card">`;
+        const headlineHtml = `<div class="am-asset-item__headline"><div class="am-asset-item__name"><span>${escapeHtml(asset.name)}</span><span class="am-dot am-dot--${escapeHtml(data.dotState)}"></span></div><button class="am-asset-item__menu" data-action="item-menu" data-id="${escapeHtml(asset.id)}">•••</button></div>`;
+        if (matrix) {
+            return openTag
+                + `<div class="am-asset-item__top">`
+                + `<div class="am-asset-item__coverwrap"><div class="am-asset-item__cover">${data.coverHtml}</div>${typechipHtml}</div>`
+                + `<div class="am-asset-item__main">`
+                + headlineHtml
+                + `<div class="am-asset-item__chips">${data.badgeHtml}<span class="am-asset-item__chips-tags">${data.tagsHtml}</span></div>`
+                + `<div class="am-asset-item__meta"><div class="am-asset-item__price">${data.value}${data.cnyApproxHtml}</div></div>`
+                + `</div>`
+                + `</div>`
+                + `<div class="am-asset-item__actions">${bottomRightHtml}</div>`
+                + `<div class="am-asset-item__divider"></div>`
+                + `<div class="am-asset-item__bottom">${bottomLeftHtml}</div>`
+                + `</div>`;
+        }
+        const sublineHtml = `<div class="am-asset-item__subline">${typechipHtml}${data.badgeHtml}</div>`;
+        return openTag
             + `<div class="am-asset-item__top">`
-            + coverBlock
-            + topTags
+            + `<div class="am-asset-item__cover">${data.coverHtml}</div>`
             + `<div class="am-asset-item__main">`
-            + `<div class="am-asset-item__headline"><div class="am-asset-item__name"><span>${escapeHtml(asset.name)}</span><span class="am-dot am-dot--${escapeHtml(data.dotState)}"></span></div><button class="am-asset-item__menu" data-action="item-menu" data-id="${escapeHtml(asset.id)}">•••</button></div>`
+            + headlineHtml
             + sublineHtml
-            + `<div class="am-asset-item__meta"><div class="am-asset-item__price">${data.value}${data.cnyApproxHtml}</div>${metaTags}</div>`
+            + `<div class="am-asset-item__meta"><div class="am-asset-item__price">${data.value}${data.cnyApproxHtml}</div>${tagsHtml}</div>`
             + `</div>`
             + `</div>`
             + `<div class="am-asset-item__divider"></div>`
@@ -22674,7 +22961,8 @@ closeProductCard() {
     }
 
     renderFormalAssetMatrixCard(asset) {
-        // v1.5.0：直接以 matrix 模式渲染（徽章放封面下两排），不再用字符串 replace  hack。
+        // v1.5.0：直接以 matrix 模式渲染，不再用字符串 replace hack。
+        // v3.1.0：矩阵布局见 renderFormalAssetListCard 的 matrix 分支（固定槽位，见其上方注释）。
         return this.renderFormalAssetListCard(asset, { matrix: true });
     }
 

@@ -13,6 +13,32 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 
 ## Changelog
 
+### v3.1.0
+
+**Product card: what happened at retirement**
+
+- New: retirement info. Once a physical, virtual or prepaid asset is retired, its product card gains a "Retired" section; active assets never show it. Three figures sit at the top: the retirement date, how long the asset was in service (in years and months, with the total number of days) and the final daily cost (net cost ÷ days in service).
+- Numbers stop moving after retirement: the daily cost of a retired asset now stops on the retirement date (it used to fall the longer the asset stayed retired). The product card and the home cards show the same figure, and the grey pill in the card header changes from daily cost to "N days in service".
+- Physical: a sold item shows its sale price and retirement note; the daily-cost goal only appears while the asset is active.
+- Subscriptions: the card shows the expiry date and labels it "Mid-period" (already paid for) or "Ended". Tap "Still on / Off" to update the auto-renew record; while it is still on, the card reminds you to cancel with the provider. The subscription history is kept, without the "Renew" entry.
+- Perpetual licences: "Permanent · no expiry" no longer appears once retired.
+- Prepaid: when a balance or uses remain, the card says how much is left and that it has been kept. The charge / consume / refund / adjust buttons are hidden after retirement; "Prepaid Ledger" stays available for late entries such as refunds, and the expiry date is shown without a countdown.
+- New: "Reactivate", in the top-right corner of the section. Confirm and the asset is active again, with the card refreshing in place instead of closing. The entry in the home card's "•••" menu is unchanged.
+- Fixed: retired subscriptions and licences still showed "Active" on the product card, and retired assets still showed countdown badges such as "N days left" on the home cards. Both now read "Retired".
+
+**Matrix view: every card in a row lines up**
+
+- In each row of cards, the cover, name, tag line, price, divider and daily-cost line now sit at the same height. Cards with tags used to shift down, and the daily-cost line moved around whenever a Renew button or a cost goal was present.
+- Layout: the type chip moves next to the cover; the expiry badge and the tags share one line under the name, and tags that do not fit fade out at the right edge; "Renew" and the cost goal move above the divider, so spare space collects in one place.
+- The bottom of the home cards now uses the same label + value shape: Daily ¥X/day, Left ¥X, Left N uses (a count card's price per use follows as secondary text).
+
+**No extra icons inside cards**
+
+- Product card: the warranty block loses its shield icon and its duplicated line, keeping "Warranty until date" and the status badge; the icons on the "Prepaid Ledger" button and the cost-goal reached note are gone as well.
+- Home cards: the icons before the daily cost and the cost goal are removed.
+
+This release only changes what is shown. Your data is untouched and there is nothing to do after upgrading.
+
 ### v3.0.0
 
 **The index document becomes a SiYuan database, and subscription history can be backfilled**
@@ -34,17 +60,5 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 - New: note links in remarks — typing `[[` or `【【` (English and Chinese input methods) in a remark editor pops up a note search panel; pick a document and it is inserted as `[Title](siyuan://blocks/<blockID>)`, clickable in the detail card and edit-form preview to jump straight to the note. Only SiYuan block-ID URLs are accepted; other URLs stay plain text, and jumping from the form preview never discards unsaved input. Supported in asset remarks, wishlist reasons, abandon reasons, and retire / sale / maintenance notes; on mobile the panel auto-scrolls into view, tapping a remark puts the caret at the end (links cannot be split by a stray tap), the caret line stays in view as the keyboard rises, and the caret and panel accent follow the theme color.
 - New: quick retire for perpetual and prepaid assets — the card "•••" menu gains "Mark Retired" (centered, theme-colored confirm; retired date = today, prepaid balance-preserved hint when applicable). Retired assets show "Reactivate" to restore service anytime, and the home list refreshes immediately. The perpetual / prepaid edit forms gain the same Status pills as physical, so the retired date is viewable / editable once retired. Physical assets keep their edit-form retire entry and subscriptions stay managed by expiry projection and renewals — no extra retire buttons. Prepaid quick entries (charge / consume / refund / count / adjust) now open as the in-app glass sheet matching the maintenance presentation, no longer a native dialog outside the plugin UI.
 - Improved: the `retired` status is no longer exclusive to physical assets — every owned kind can retire. Old data never contained non-physical retired records, so the relaxation is purely additive: existing files validate unchanged, no migration or reset.
-
-### v2.6.8
-
-**Editable & deletable renewal periods, renewed-expiry display fix, mobile dropdown fix**
-
-- New: per-period editing — every entry in the subscription history has an Edit button, so mis-typed start / end dates can be fixed directly; saving validates against overlapping adjacent periods and voids the original record for a traceable audit trail.
-- New: delete a mistaken renewal — the latest period shows a Delete button (offered once there are at least two periods); its payment is voided in the same transaction, so net cost, daily cost and subscription reports roll back. Recorded in the operation log.
-- Fixed: after renewing, product cards kept showing the original end date — card expiry, home reminders and sorting now use the latest period's end date, matching the "Renewed" badge.
-- Fixed: mobile dropdowns not responding — billing-cycle / currency dropdowns and the date picker could pop entirely off-screen; panels now clamp to the viewport, flip above when there is no room below, and close on more touch-reliable pointer events.
-- Improved: the four home filter dropdowns (status / type / sort / filter) now share one look — the status menu's filled highlight with 8px rounded corners, consistent in light and dark themes.
-- Fixed: deleting a prepaid transaction always failed (its operation-log type was missing from the storage whitelist); whitelisted again.
-
 
 > For the full changelog, see [CHANGELOG.md](./CHANGELOG.md).
