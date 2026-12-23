@@ -13,6 +13,13 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 
 ## Changelog
 
+### v3.2.0
+
+- Added an “Include in asset total” switch. Excluded assets remain available in lists, history and exports, while active total amount, daily total and price rankings omit them.
+- Purchase prices can be corrected from the edit form. The edit intent survives rerenders across all five asset kinds, and clearing an existing price blocks saving.
+- Retired details now show cash profit/loss, with signed money formatting for net cost, daily cost and final daily cost.
+- Wishlist search covers name, reason and asset type, with per-currency lowest and highest expected prices; prepaid details expose balance, remaining uses and transactions.
+
 ### v3.1.0
 
 **Product cards redesigned**

@@ -1,6 +1,6 @@
 /* eslint-disable no-undef */
 /**
- * SiYuan 资产管理插件 v3.1.0 — 主模板（不带 IIFE）
+ * SiYuan 资产管理插件 v3.2.0 — 主模板（不带 IIFE）
  *
  * 通过 scripts/concat.js 把 api/*.js 拼接在顶部，生成单文件 index.js。
  *
@@ -667,7 +667,7 @@
 const { Plugin, Dialog, Menu, openTab, openMobileFileById } = require("siyuan");
 
 const DOCK_TYPE = "asset-management-dock";
-const PLUGIN_VERSION = "3.1.0";
+const PLUGIN_VERSION = "3.2.0";
 const AUTHOR_URL = "https://ld246.com/member/Dilyar";
 const ICONS8_URL = "https://icons8.com";
 
@@ -5167,11 +5167,38 @@ const bindDropdownEvents = () => {
         if (subTab === 'purchased') return this._renderPurchasedHistory();
         if (subTab === 'abandoned') return this._renderAbandonedHistory();
         // Wishing list: newest wishes first (createdAt descending).
-        const wishedAssets = this.assets.filter(a => a && a.status === 'wishlist').slice()
-            .sort((l, r) => String(r.createdAt || '').localeCompare(String(l.createdAt || '')));
-        return wishedAssets.length
+        const query = String(this.wishlistPoolSearch || '').trim().toLocaleLowerCase();
+        const allWishedAssets = this.assets.filter(a => a && a.status === 'wishlist').slice()
+            .sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')));
+        const wishedAssets = allWishedAssets.filter(asset => !query
+            || String(asset.name || '').toLocaleLowerCase().includes(query)
+            || String((asset.wishlist && asset.wishlist.reason) || '').toLocaleLowerCase().includes(query)
+            || String(asset.kind || '').toLocaleLowerCase().includes(query)
+            || this._formalKindLabel(asset.kind).toLocaleLowerCase().includes(query)
+            || this._t('wishlistTargetGroup' + String((asset.wishlist && asset.wishlist.targetGroup) || '').replace(/^./, ch => ch.toUpperCase()), '').toLocaleLowerCase().includes(query));
+        const priceExtremes = Object.create(null);
+        allWishedAssets.forEach(asset => {
+            const amount = asset.wishlist && asset.wishlist.expectedAmountMinor;
+            if (!Number.isSafeInteger(amount)) return;
+            const currency = asset.currency || 'CNY';
+            const bucket = priceExtremes[currency] || (priceExtremes[currency] = { min: amount, max: amount });
+            bucket.min = Math.min(bucket.min, amount);
+            bucket.max = Math.max(bucket.max, amount);
+        });
+        const priceSummary = Object.keys(priceExtremes).sort().map(currency => {
+            const bucket = priceExtremes[currency];
+            return `<span>${escapeHtml(currency)}：${escapeHtml(this._t('wishlistPriceRange', '最低 {min} · 最高 {max}', {
+                min: formatAmountMinor(bucket.min, currency), max: formatAmountMinor(bucket.max, currency),
+            }))}</span>`;
+        }).join('');
+        const searchHtml = `<label class="am-wishlist-search"><span class="sr-only">${escapeHtml(this._t('wishlistSearchLabel', '搜索种草'))}</span><input type="search" data-wishlist-search placeholder="${escapeHtml(this._t('wishlistSearchPlaceholder', '搜索名称、理由或类型'))}" value="${escapeHtml(this.wishlistPoolSearch || '')}"></label>`;
+        const pricesHtml = priceSummary ? `<div class="am-wishlist-price-extremes">${priceSummary}</div>` : '';
+        const listHtml = wishedAssets.length
             ? `<div class="am-wishpool-page__list">${wishedAssets.map(a => this._renderWishlistPoolAssetItem(a)).join('')}</div>`
-            : `<div class="am-events-empty">${escapeHtml(this._t('wishlistEmpty', '还没有种草\n点 + 号添加'))}</div>`;
+            : (allWishedAssets.length && query
+                ? `<div class="am-events-empty">${escapeHtml(this._t('wishlistSearchEmpty', '没有匹配的种草项目'))}</div>`
+                : `<div class="am-events-empty">${escapeHtml(this._t('wishlistEmpty', '还没有种草\n点 + 号添加'))}</div>`);
+        return `${searchHtml}${pricesHtml}${listHtml}`;
     }
 
     /** Purchased history (purchased events), newest conversion first. */
@@ -6504,6 +6531,24 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
     /** Wishlist terminal actions use local closures, never dock delegation. */
     bindWishlistPoolEvents(container) {
         if (!container || typeof container.querySelectorAll !== 'function') return;
+        const searchInput = typeof container.querySelector === 'function'
+            ? container.querySelector('[data-wishlist-search]')
+            : null;
+        if (searchInput) {
+            searchInput.oninput = () => {
+                this.wishlistPoolSearch = searchInput.value || '';
+                this.refreshMainContent();
+                const root = this.dockElement || container;
+                const nextInput = root.querySelector ? root.querySelector('[data-wishlist-search]') : null;
+                if (nextInput && typeof nextInput.focus === 'function') {
+                    nextInput.focus();
+                    try {
+                        const end = nextInput.value.length;
+                        nextInput.setSelectionRange(end, end);
+                    } catch (error) { /* selection is unavailable in some WebViews */ }
+                }
+            };
+        }
         container.querySelectorAll('[data-wishlist-buy-id]').forEach(button => {
             button.onclick = event => {
                 event.preventDefault();
@@ -9953,7 +9998,15 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
     /** v3.1.0：带符号金额——净成本 / 日均 / 最终日均可能为负（退款、转让所得超过支出），formatAmountMinor 拒绝负数，这里补符号。 */
     _formatSignedMinor(minor, currency) {
         if (!Number.isSafeInteger(minor)) return '—';
-        return minor < 0 ? '-' + formatAmountMinor(-minor, currency) : formatAmountMinor(minor, currency);
+        return minor < 0 ? '-' + formatAmountMinor(Math.abs(minor), currency) : formatAmountMinor(minor, currency);
+    }
+
+    /** 退役现金盈亏 = 现金流入 - 现金流出；收入为正，支出为负。 */
+    _formalCashProfitMinor(vm) {
+        const cash = vm && vm.projection && vm.projection.financials && vm.projection.financials.cashTotals;
+        if (!cash || !Number.isSafeInteger(cash.netAmountMinor)) return null;
+        const profit = -cash.netAmountMinor;
+        return Number.isSafeInteger(profit) ? profit : null;
     }
 
     /** v3.1.0：提示行（纯文字不带图标）。hint：{ text, tone: 'warning' | 'info' }；不传或无文字返回空串。 */
@@ -10118,7 +10171,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         return this._renderMetricStripHtml([
             { key: 'retired-on', label: this._t('retireStatDate', '退役日期'), value: info.retiredOn ? escapeHtml(info.retiredOn) : '—', sub: null },
             { key: 'service', label: this._t('retireStatDuration', '服役时长'), value: info.serviceDays != null ? escapeHtml(this._formatServiceDuration(info.serviceDays)) : '—', sub: info.serviceDays != null ? this._t('retireDaysTotal', '共 {n} 天', { n: info.serviceDays }) : null },
-            { key: 'final-daily', label: this._t('retireStatDaily', '最终日均'), value: info.finalDailyMinor != null ? escapeHtml(formatAmountMinor(info.finalDailyMinor, currency)) : '—', unit: info.finalDailyMinor != null ? this._t('perDayUnit', '/天') : '', sub: info.finalDailyMinor != null ? this._t('retireDailyBasis', '服役期均摊') : null },
+            { key: 'final-daily', label: this._t('retireStatDaily', '最终日均'), value: info.finalDailyMinor != null ? escapeHtml(this._formatSignedMinor(info.finalDailyMinor, currency)) : '—', unit: info.finalDailyMinor != null ? this._t('perDayUnit', '/天') : '', sub: info.finalDailyMinor != null ? this._t('retireDailyBasis', '服役期均摊') : null },
         ], 'retired');
     }
 
@@ -10261,7 +10314,8 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
                 : null;
             const retireNote = retireEvent && retireEvent.details ? String(retireEvent.details.note || '').trim() : '';
             retireSectionHtml = this._renderRetireSectionHtml(
-                (saleFinancial ? row(this._t('physicalSaleFieldPrice', '转让价格'), fmt(saleFinancial.amountMinor)) : '')
+                row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), currency))
+                + (saleFinancial ? row(this._t('physicalSaleFieldPrice', '转让价格'), fmt(saleFinancial.amountMinor)) : '')
                 + (retireNote
                     ? row(this._t('retireNoteLabel', '退役备注'),
                         `<span class="am-workflow-item__note--md">${this._renderAssetNotesInlineHtml(escapeHtml(retireNote))}</span>`)
@@ -10558,10 +10612,13 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const heartbeatSectionHtml = isWish ? this._renderWishlistHeartbeatSectionHtml(asset) : '';
         const wishlistJourneyHtml = this._renderWishlistJourneySectionHtml(asset);
         const priceSectionHtml = isWish ? this._renderWishlistPriceSectionHtml(asset) : '';
+        const retiredCashHtml = isRetired
+            ? `<section class="am-product-section am-product-section--retired"><div class="am-product-section__title">${escapeHtml(this._t('productSectionRetired', '退役'))}</div>${row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), currency))}</section>`
+            : '';
         const wishlistPriceBtn = isWish ? `<button type="button" class="am-fpc-pill" data-wishlist-update-price>${escapeHtml(this._t('wishlistUpdatePrice', '更新价格'))}</button>` : '';
         const bodyHtml = stripHtml
             + `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>`
-            + wishlistJourneyHtml + heartbeatSectionHtml + priceSectionHtml + expirySectionHtml + historySection + notesSectionHtml;
+            + wishlistJourneyHtml + retiredCashHtml + heartbeatSectionHtml + priceSectionHtml + expirySectionHtml + historySection + notesSectionHtml;
         const actionsHtml = wishlistPriceBtn + this._renderReactivatePillHtml(isRetired)
             + `<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button>`;
         return this._renderProductCardShellHtml(asset, status, badgeKey, coverContent, tagsHtml, bodyHtml, actionsHtml);
@@ -10705,7 +10762,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             const quickButtons = isRetired ? '' : (isAmount
                 ? `<button type="button" class="am-fpc-pill" data-prepaid-quick="charge">${escapeHtml(this._t('prepaidCharge', '充值'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="consume">${escapeHtml(this._t('prepaidConsume', '消费'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="refund">${escapeHtml(this._t('prepaidRefund', '退款'))}</button>`
                 : `<button type="button" class="am-fpc-pill" data-prepaid-quick="countConsume">${escapeHtml(this._t('prepaidConsume', '消费'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="countAdjust">${escapeHtml(this._t('prepaidAdjust', '校正'))}</button>`);
-            prepaidSectionHtml = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionPrepaid', '预付权益'))}</div>${usageHtml}${this._renderRetireHintHtml(retireHint)}${timelineHtml}${quickButtons ? `<div class="am-fpc-actions am-prepaid-quick">${quickButtons}</div>` : ''}</section>`;
+            prepaidSectionHtml = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionPrepaid', '预付权益'))}</div>${isRetired ? row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), asset.currency || 'CNY')) : ''}${usageHtml}${this._renderRetireHintHtml(retireHint)}${timelineHtml}${quickButtons ? `<div class="am-fpc-actions am-prepaid-quick">${quickButtons}</div>` : ''}</section>`;
         }
         const ledgerPill = isWish ? '' : `<button type="button" class="am-fpc-pill" data-formal-prepaid>${escapeHtml(this._t('menuPrepaidTx', '预付流水'))}</button>`;
         const coverContent = this.renderAssetCoverContent(asset, '📦', 'am-product-card__cover-image', 'am-product-card__cover-fallback');
@@ -11604,13 +11661,17 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             ? vm.tags.map(tag => { const chipColor = this._tagChipColorAttrs(tag && tag.color); return `<span class="am-asset-tag${chipColor.cls}"${chipColor.style}>${escapeHtml(tag.label)}</span>`; }).join('')
             : '';
         // v2.4.1 阶段3：wishlist 期望价可为 null（清空路径），formatAmountMinor 拒收 null → '—' 兜底。
+        const retiredCashProfitRow = asset.status === 'retired'
+            ? row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), asset.currency))
+            : '';
         const financeRows = asset.status === 'wishlist'
             ? row(this._t('wishlistExpectedPrice', '期望价'), asset.wishlist.expectedAmountMinor == null ? '—' : formatAmountMinor(asset.wishlist.expectedAmountMinor, asset.currency))
             : row(this._t('formalAcquisitionAmount', '购买价格'), formatAmountMinor(vm.projection.acquisition.amountMinor, asset.currency))
-                + row(this._t('formalNetAmount', '净成本'), formatAmountMinor(vm.projection.financials.netAmountMinor, asset.currency));
+                + row(this._t('formalNetAmount', '净成本'), this._formatSignedMinor(vm.projection.financials.netAmountMinor, asset.currency))
+                + retiredCashProfitRow;
         const elapsedDays = Math.max(1, Math.floor((Date.now() - new Date((asset.acquiredOn || todayISO()) + 'T00:00:00Z').getTime()) / 86400000) + 1);
         const dailyAmount = asset.status === 'wishlist' ? null : Math.ceil(vm.projection.financials.netAmountMinor / elapsedDays);
-        const dailyRow = dailyAmount == null ? '' : row(this._t('formalDailyCost', '日均'), formatAmountMinor(dailyAmount, asset.currency));
+        const dailyRow = dailyAmount == null ? '' : row(this._t('formalDailyCost', '日均'), this._formatSignedMinor(dailyAmount, asset.currency));
         const importantRow = row(this._t('formalNextImportant', '下一重要日期'), text(vm.important && vm.important.date));
         const physicalDateRows = asset.kind === FORMAL_ASSET_KIND.PHYSICAL && asset.status !== 'wishlist'
             ? row(this._t('fieldPurchaseDate', '购买日期'), text(asset.acquiredOn)) + (asset.status === 'retired' ? row(this._t('fieldRetiredDate', '退役日期'), text(asset.statusChangedOn)) : '') : '';
@@ -15245,6 +15306,9 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
         // the form UI itself always renders the kind switch pills for owned edits.
         const initialKind = kind; const host = this.dockElement || this._modalContainer || document.body;
         const draft = {}; const kindDrafts = {};
+        // Persist edit intent outside the rendered input node. Form sections
+        // can be rebuilt while the sheet is open, so a DOM-only marker loses a
+        // user's explicit price edit and can misclassify a cleared value.
         // P3（目标日均价日期联动）：计算方式仅为编辑期 UX 状态，默认 byPrice。
         // 闭包变量，随表单打开重建 → 每次开表单重置；不进 draft / settings / details.costGoal，绝不持久化。
         let costGoalMode = (this.settings && this.settings.costGoalMode === 'byDate') ? 'byDate' : 'byPrice';
@@ -15369,7 +15433,9 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
             const cgAcquiredOn = (draft.acquiredOn != null && draft.acquiredOn !== '') ? draft.acquiredOn : (asset.acquiredOn || todayISO());
             const cgFinEvents = (existing && Array.isArray(this._financialEvents)) ? this._financialEvents.filter(e => e && e.assetId === existing.id) : [];
             // v1.7.4：N 优先取表单实时购买价格（新建资产也能出预览），取值与金额输入(8098)同序；表单无金额回退已存财务净值。
-            const cgAmountStr = asset.amountMajor != null ? String(asset.amountMajor) : (draft.amount != null ? String(draft.amount) : (physicalEditPriceMajor != null ? String(physicalEditPriceMajor) : ''));
+            const cgAmountStr = draft.amount != null
+                ? String(draft.amount)
+                : (asset.amountMajor != null ? String(asset.amountMajor) : (physicalEditPriceMajor != null ? String(physicalEditPriceMajor) : ''));
             let cgNetMinor = _safeParseMajor(cgAmountStr, cgCurrency) || 0;
             if (!(cgNetMinor > 0) && existing) { try { cgNetMinor = projectFormalFinancials(existing, cgFinEvents).netAmountMinor; } catch (_e) { cgNetMinor = 0; } }
             const cgStoredGoal = details.costGoal || null;
@@ -15399,7 +15465,7 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
             // / cost-goal cards. Legacy physicalSectionHtml / physicalOptionsHtml /
             // physicalBasicCostHtml below remain defined but are unused for physical.
             const physicalCard1Rows = currentKind === 'physical'
-                ? `<div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldCurrencyPrefix', '价格'))}</span><span class="am-fpc1-row__value am-virtual-price-cell">${this._renderGlassSelectCell('currency', asset.currency || 'CNY', this._glassCurrencyOptions(asset.currency || 'CNY'), { disabled: !!(existing || wishCurrencyLocked) })}<input class="am-form-row__amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(asset.amountMajor != null ? String(asset.amountMajor) : (draft.amount != null ? String(draft.amount) : (physicalEditPriceMajor != null ? physicalEditPriceMajor : '')))}"></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldPurchaseDate', '购买日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="acquiredOn" data-am-shortcuts="today"><input type="hidden" name="acquiredOn" value="${escapeHtml(asset.acquiredOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.acquiredOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div>`
+                 ? `<div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldCurrencyPrefix', '价格'))}</span><span class="am-fpc1-row__value am-virtual-price-cell">${this._renderGlassSelectCell('currency', asset.currency || 'CNY', this._glassCurrencyOptions(asset.currency || 'CNY'), { disabled: !!(existing || wishCurrencyLocked) })}<input class="am-form-row__amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(draft.amount != null ? String(draft.amount) : (asset.amountMajor != null ? String(asset.amountMajor) : (physicalEditPriceMajor != null ? physicalEditPriceMajor : '')))}"></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldPurchaseDate', '购买日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="acquiredOn" data-am-shortcuts="today"><input type="hidden" name="acquiredOn" value="${escapeHtml(asset.acquiredOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.acquiredOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div>`
                 : '';
             const physicalRetired = (asset.status || 'active') === 'retired';
             const cgByPriceRows = `<div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalCostGoalDaily', '目标日均成本'))}</span><input class="am-fpc1-row__value" type="number" name="costGoalDaily" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(cgDailyMajorStr)}"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalCostGoalEndsOn', '目标截止日'))}</span><div class="am-fpc1-row__value am-cg-readonly" data-cg-date-preview style="opacity:.72;text-align:right;font-variant-numeric:tabular-nums;border-bottom:1px dashed var(--b3-border-color);">${escapeHtml(cgDatePreviewText)}</div></div>`;
@@ -15452,7 +15518,7 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
             }
             const prepaidCurrency = asset.currency || 'CNY';
             const prepaidCostMajor = existing
-                ? (prepaidAcquisitionMinor != null ? minorToMajorString(prepaidAcquisitionMinor, prepaidCurrency) : '')
+                ? (draft.amount != null ? String(draft.amount) : (prepaidAcquisitionMinor != null ? minorToMajorString(prepaidAcquisitionMinor, prepaidCurrency) : ''))
                 : (asset.amountMajor != null ? String(asset.amountMajor) : (draft.amount != null ? String(draft.amount) : ''));
             // Stage 3: new-mode 初始金额 defaults to 购买成本 but is user-editable (gift/loss).
             // After a kind switch the preserved draft.initialAmount is restored so the user's
@@ -15494,7 +15560,14 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
             // 阶段3（订阅编辑解锁，需求1 金额）：编辑态价格预填"最近一期 subscriptionPayment"金额
             //（本期价格），而非卡片显示的累计成本；新建态保持 amountMajor/amount 派生。
             const virtualEditPaymentMajor = (isSubKind && existing && Array.isArray(this._financialEvents)) ? (() => { try { const payments = this._financialEvents.filter(event => event && event.assetId === existing.id && event.eventType === 'subscriptionPayment' && !event.voidedAt); if (!payments.length) return null; payments.sort((l, r) => String(l.effectiveDate || '').localeCompare(String(r.effectiveDate || '')) || String(l.occurredAt || '').localeCompare(String(r.occurredAt || ''))); const last = payments[payments.length - 1]; return Number.isSafeInteger(last.amountMinor) ? minorToMajorString(last.amountMinor, existing.currency || 'CNY') : null; } catch (error) { return null; } })() : null;
-            const virtualPriceValue = (existing && isSubKind && virtualEditPaymentMajor != null) ? virtualEditPaymentMajor : (asset.amountMajor != null ? String(asset.amountMajor) : (asset.amount != null ? String(asset.amount) : ''));
+            const virtualEditPurchaseMajor = (!isSubKind && existing) ? (() => { try { const original = this._purchasePriceEditOriginals(existing); return original.originalAmountMinor != null ? minorToMajorString(original.originalAmountMinor, existing.currency || 'CNY') : null; } catch (error) { return null; } })() : null;
+            const virtualPriceValue = draft.amount != null
+                ? String(draft.amount)
+                : (existing && isSubKind && virtualEditPaymentMajor != null)
+                    ? virtualEditPaymentMajor
+                    : (existing && !isSubKind && virtualEditPurchaseMajor != null)
+                        ? virtualEditPurchaseMajor
+                        : (asset.amountMajor != null ? String(asset.amountMajor) : (asset.amount != null ? String(asset.amount) : ''));
             const virtualPriceLabel = (isSubKind && existing) ? this._t('subscriptionCurrentPeriodPrice', '本期价格') : this._t('productCostPrice', '价格');
             const virtualCycle = details.formalPlanCycle || (details.billingPlan && details.billingPlan.cycle) || 'monthly';
             const virtualAutoRenew = !!details.autoRenew;
@@ -15560,6 +15633,13 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                 const tagPickerOptionsHtml = this._getAssetTagCatalog().length === 0 ? `<div class="am-tag-popover__empty">${escapeHtml(this._t('formTagPickerEmpty', '暂无可选标签'))}</div>` : this._getAssetTagCatalog().map(tag => { const active = selectedTagIds.indexOf(tag.id) >= 0; const swatch = tag.color ? `<span class="am-tag-popover__option-color" style="background:${escapeHtml(tag.color)}"></span>` : ''; return `<button type="button" class="am-tag-popover__option" data-tag-pick="${escapeHtml(tag.id)}" aria-pressed="${active}">${swatch}<span>${escapeHtml(tag.label)}</span></button>`; }).join('');
                 mask.innerHTML = `<div class="am-edit-sheet am-form-shell${familyClass}"><div class="am-edit-sheet__grabber"></div><header class="am-edit-sheet__header am-form-shell__header"><button type="button" class="am-edit-sheet__close" data-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2 class="am-edit-sheet__title">${escapeHtml(existing ? this._t("formEditTitle", "编辑资产") : (currentKind === 'physical' ? this._t("formAddTitle", "添加资产") : (currentKind.indexOf('prepaid') === 0 ? this._t('formAddPrepaid', '添加资产预付权益') : this._formalKindLabel(currentKind))))}</h2><span class="am-form-shell__header-spacer"></span></header><form id="${formAssetId}" data-form data-selected-tag-ids="${escapeHtml(selectedTagIds.join(','))}" data-selected-brand-id="${escapeHtml(selectedBrandId)}" data-selected-channel-id="${escapeHtml(selectedChannelId)}"><section class="am-form-basic-card am-form-basic-card--name-only"><button type="button" class="am-form-basic-card__cover" data-formal-cover-toggle><span class="am-form-basic-card__cover-image" data-formal-cover-target>${coverPreview}</span><span class="am-form-basic-card__cover-edit">+</span></button><div class="am-form-basic-card__fields"><div class="am-form-basic-card__name"><div class="am-form-basic-card__name-label">${escapeHtml(this._t(currentKind === 'physical' ? 'formNameLabel' : 'formNamePlaceholder', currentKind === 'physical' ? '资产名称' : '名称'))}${this._requiredDotHtml()}</div><div class="am-name-field"><input type="text" class="am-name-field__input" name="name" required value="${escapeHtml(asset.name || '')}" placeholder="${escapeHtml(this._t(currentKind === 'physical' ? 'formNameLabel' : 'formNamePlaceholder', currentKind === 'physical' ? '资产名称' : '名称'))}"></div></div></div><div data-cover-picker-slot></div>${physicalCard1Rows}</section><div data-kind-body>${kindBodyHtml}</div><section class="am-form-section am-formal-tags"><div class="am-form-section__title">${escapeHtml(this._t('formFieldTag', '标签'))}</div><div class="am-tag-popover" data-tag-popover><div class="am-tag-popover__row"><span class="am-tag-popover__label">${escapeHtml(this._t('formFieldTag', '标签'))}</span><button type="button" class="am-tag-popover__trigger" data-tag-popover-trigger><span data-tag-popover-summary>${escapeHtml(tagSummary)}</span><span class="am-tag-popover__trigger-chevron">▼</span></button></div><div class="am-tag-popover__panel" data-tag-popover-panel hidden><div class="am-tag-popover__title">${escapeHtml(this._t('formTagPickerTitle', '选择标签'))}</div><div class="am-tag-popover__options"> ${tagPickerOptionsHtml} </div><div class="am-tag-popover__new"><input type="text" class="am-tag-popover__new-input" data-tag-new maxlength="20" placeholder="${escapeHtml(this._t('formTagNewPlaceholder', '新建标签，回车添加'))}"><button type="button" class="am-tag-popover__new-add" data-tag-new-add aria-label="${escapeHtml(this._t('formTagNewAdd', '+ 新建'))}">+</button></div><button type="button" class="am-tag-popover__close" data-tag-popover-close>${escapeHtml(this._t('formTagPickerClose', '关闭'))}</button></div></div></section>${dimensionSectionHtml}<section class="am-form-section am-form-notes-section"><div class="am-form-section__title">${escapeHtml(this._t('formFieldNotes', '备注'))}</div><div class="am-form-textarea"><textarea class="am-form-textarea__field" name="notes" placeholder="${escapeHtml(this._t('formFieldNotes', '备注'))}">${escapeHtml(asset.notes || '')}</textarea></div></section></form><footer class="am-form-shell__footer"><button type="submit" form="${formAssetId}" class="am-form-shell__save" data-save>${escapeHtml(this._t('btnSave', '保存'))}<span class="am-form-shell__save-spinner"></span></button></footer></div>`;
                 const pendingTags = new Map();
+                const includeTotalForm = mask.querySelector('form');
+                if (!opts.wishlist && includeTotalForm) {
+                    const includeTotalSection = document.createElement('section');
+                    includeTotalSection.className = 'am-form-section am-form-asset-total-option';
+                    includeTotalSection.innerHTML = `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formIncludeInAssetTotal', '计入资产总额'))}<small>${escapeHtml(this._t('formIncludeInAssetTotalHint', '关闭后不计入在役资产总额'))}</small></span><label class="am-form-toggle"><input type="checkbox" name="includeInAssetTotal" ${(existing ? existing.includeInAssetTotal !== false : true) ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`;
+                    includeTotalForm.appendChild(includeTotalSection);
+                }
                 /* v2.6.5 阶段2a：品牌 / 购买渠道 pending 新建条目（tempId → label），保存时 resolve */
                 const pendingDimensions = { brand: new Map(), channel: new Map() };
                 mask.querySelector('[data-close]').onclick = () => { void discardPendingCover(); mask.remove(); };
@@ -15821,9 +15901,12 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                                 : activeKind === 'virtualPerpetual'
                                     ? { licenseAccountLabel: value('licenseAccountLabel') || null }
                                     : { provider: value('provider') || null, expiresOn: optionalDate('expiresOn') };
-                        const dto = { kind: activeKind, name: form.elements.name.value.trim(), status: opts.wishlist ? 'wishlist' : (draft.status || (existing ? existing.status : 'active')), currency: currency, categoryId: form.elements.categoryId ? form.elements.categoryId.value : (existing ? existing.categoryId : null), tagIds: tagIds, cover: persistedCover, notes: form.elements.notes ? form.elements.notes.value || '' : (existing ? (existing.notes || '') : ''), brandId: brandId, channelId: channelId };
+                        const dto = { kind: activeKind, name: form.elements.name.value.trim(), status: opts.wishlist ? 'wishlist' : (draft.status || (existing ? existing.status : 'active')), currency: currency, categoryId: form.elements.categoryId ? form.elements.categoryId.value : (existing ? existing.categoryId : null), tagIds: tagIds, cover: persistedCover, notes: form.elements.notes ? form.elements.notes.value || '' : (existing ? (existing.notes || '') : ''), brandId: brandId, channelId: channelId, includeInAssetTotal: form.elements.includeInAssetTotal ? !!form.elements.includeInAssetTotal.checked : (existing ? existing.includeInAssetTotal !== false : true) };
                         if (!existing) dto.id = formAssetId;
-                        if (opts.wishlist) dto.wishlist = { expectedAmountMinor: amount, reason: '' };
+                        if (opts.wishlist) {
+                            delete dto.includeInAssetTotal;
+                            dto.wishlist = { expectedAmountMinor: amount, reason: '' };
+                        }
                         else { dto.acquiredOn = form.elements.acquiredOn ? form.elements.acquiredOn.value : todayISO(); dto.statusChangedOn = dto.status === 'retired' ? (value('retiredDate') || todayISO()) : dto.acquiredOn; dto.details = baseDetails; }
                         if (existing) {
                             delete dto.kind;
@@ -15835,8 +15918,17 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                             // 仅当变化时才在 updateAsset 之后调 correctPurchaseAmount 做 void-and-replace（参照订阅编辑事务模式）。
                             // 订阅金额走自有机制（下方 VIRTUAL_SUBSCRIPTION 分支），不在此处处理。
                             let purchasePlan = null;
+                            const purchaseAmountInput = form.elements.amount;
+                            const purchaseAmountRaw = purchaseAmountInput ? String(purchaseAmountInput.value || '').trim() : '';
                             if (activeKind !== FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION) {
-                                purchasePlan = this._planPurchasePriceEdit(existing, form, currency, this._purchasePriceEditOriginals(existing));
+                                const purchaseOriginals = this._purchasePriceEditOriginals(existing);
+                                if (existing && purchaseOriginals.hasPurchase && purchaseAmountRaw === '') {
+                                    throw new Error(this._t('purchaseAmountRequired', '请填写购买价格；如需保持原价，请恢复原金额'));
+                                }
+                                // Always compare the live value with the canonical purchase event.
+                                // This remains correct if a WebView misses an input event or the
+                                // form section has been recreated between edit and submit.
+                                purchasePlan = this._planPurchasePriceEdit(existing, form, currency, purchaseOriginals);
                             }
                             if (retireTransition) {
                                 // Let the domain transaction own the status flip so we
@@ -15878,6 +15970,9 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                                 // 先 _planSubscriptionEdit 做前置校验（投影周期集合 + 重叠/日期顺序 + 金额合法性），
                                 // 通过后再依次提交，避免任一域方法 throw 造成部分提交（验收4/6）。
                                 const subOriginals = this._subscriptionEditOriginals(existing);
+                                if (existing && subOriginals.hasPayment && purchaseAmountRaw === '') {
+                                    throw new Error(this._t('subscriptionAmountRequired', '请填写本期订阅价格；如需保持原价，请恢复原金额'));
+                                }
                                 const subPlan = this._planSubscriptionEdit(existing, form, currency, subOriginals);
                                 await this.updateAsset(existing.id, dto);
                                 await this._applySubscriptionEditPlan(existing, subPlan);

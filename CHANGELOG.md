@@ -4,6 +4,13 @@
 
 ## 中文
 
+### v3.2.0
+
+- 新增「计入资产总额」开关；关闭后资产仍保留在列表、历史和导出中，但不参与在役总金额、日均合计和价格排行。
+- 已购资产可以编辑购买价格，表单重绘和五类资产保存路径都会保留编辑状态；主动清空已有价格会阻止保存。
+- 退役详情增加现金盈亏，净成本、日均和最终日均使用带符号的安全金额格式。
+- 种草池支持按名称、理由和类型搜索，显示各币种期望价格区间；预付详情补充余额、剩余次数和流水展示。
+
 ### v3.1.0
 
 **产品卡全面改版**
@@ -420,6 +427,13 @@
 - 编辑预付权益时，价格字段预填首笔购买金额。
 
 ## English
+
+### v3.2.0
+
+- Added an “Include in asset total” switch. Excluded assets remain available in lists, history and exports, while active total amount, daily total and price rankings omit them.
+- Purchase prices can be corrected from the edit form. The edit intent survives rerenders across all five asset kinds, and clearing an existing price blocks saving.
+- Retired details now show cash profit/loss, with signed money formatting for net cost, daily cost and final daily cost.
+- Wishlist search covers name, reason and asset type, with per-currency expected price ranges. Prepaid details include balances, remaining uses and transaction history.
 
 ### v3.1.0
 

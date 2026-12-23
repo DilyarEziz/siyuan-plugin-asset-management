@@ -1556,5 +1556,14 @@
   "warrantyProgressAria": "Warranty progress",
   "periodProgressAria": "Period progress",
   "usageProgressAria": "Usage progress",
-  "homeRetiredDivider": "Retired"
+  "homeRetiredDivider": "Retired",
+  "formIncludeInAssetTotal": "Include in asset total",
+  "formIncludeInAssetTotalHint": "Excluded from the active asset total when turned off",
+  "purchaseAmountRequired": "Enter a purchase price, or restore the original amount",
+  "subscriptionAmountRequired": "Enter the current subscription price, or restore the original amount",
+  "retireCashProfit": "Cash profit/loss",
+  "wishlistSearchLabel": "Search wishlist",
+  "wishlistSearchPlaceholder": "Search by name, reason, or type",
+  "wishlistSearchEmpty": "No wishlist items match your search",
+  "wishlistPriceRange": "Lowest {min} · highest {max}"
 }

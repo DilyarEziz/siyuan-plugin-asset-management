@@ -341,6 +341,9 @@ function buildFormalReport(snapshot, filterInput, options) {
         const acquired = parseRecordedDate(asset.acquiredOn);
         return acquired && isWithinReportRange(acquired, window);
     });
+    const includedInAssetTotal = new Set(selected
+        .filter(asset => asset.status === ASSET_STATUS.ACTIVE && asset.includeInAssetTotal !== false)
+        .map(asset => asset.id));
     const cards = selected.map((asset, index) => {
         const path = 'selectedAssets[' + index + '](' + asset.id + ')';
         try {
@@ -469,7 +472,7 @@ function buildFormalReport(snapshot, filterInput, options) {
         }
         incrementFormalMinorBucket(report.amounts.acquisitionByCurrency, card.currency, 'amountMinor', card.acquisition.amountMinor, 'assetCount');
         // 口径（v2.6.2）：净额/日均只在役——退役资产不参与总金额与日均聚合。
-        if (card.status === ASSET_STATUS.ACTIVE) {
+        if (card.status === ASSET_STATUS.ACTIVE && includedInAssetTotal.has(card.id)) {
             if (!hasOwn(report.amounts.netByCurrency, card.currency)) report.amounts.netByCurrency[card.currency] = {
                 currency: card.currency, netAmountMinor: 0, dailyAmountMinor: 0, assetCount: 0,
             };
@@ -506,9 +509,15 @@ function buildFormalReport(snapshot, filterInput, options) {
                 saleBucket.assetCount = safeAddFormal(saleBucket.assetCount, 1, 'retiredSaleByCurrency.assetCount');
             }
         }
-        if (!hasOwn(report.rankings.byCurrency, card.currency)) report.rankings.byCurrency[card.currency] = [];
-        report.rankings.byCurrency[card.currency].push({ assetId: card.id, name: card.name,
-            acquisitionAmountMinor: card.financials.acquisitionAmountMinor, netAmountMinor: card.financials.cashTotals.netAmountMinor });
+        // 价格排行 follows the active asset total. A retired asset remains in
+        // history and financial/prepaid aggregations, but it must not re-enter
+        // the active total ranking; an active asset explicitly excluded from
+        // the total is excluded for the same reason.
+        if (card.status === ASSET_STATUS.ACTIVE && includedInAssetTotal.has(card.id)) {
+            if (!hasOwn(report.rankings.byCurrency, card.currency)) report.rankings.byCurrency[card.currency] = [];
+            report.rankings.byCurrency[card.currency].push({ assetId: card.id, name: card.name,
+                acquisitionAmountMinor: card.financials.acquisitionAmountMinor, netAmountMinor: card.financials.cashTotals.netAmountMinor });
+        }
         const recorded = card.financials.cashTotals;
         if (!hasOwn(report.amounts.recordedFinancialsByCurrency, card.currency)) {
             report.amounts.recordedFinancialsByCurrency[card.currency] = {

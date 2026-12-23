@@ -1248,7 +1248,11 @@ function normalizeFinancialRecord(value, options) {
         direction: normalizeEnum(source.direction, FINANCIAL_DIRECTION, FINANCIAL_DIRECTION.OUTFLOW),
         eventType: normalizeEnum(source.eventType, FINANCIAL_EVENT_TYPE, FINANCIAL_EVENT_TYPE.PURCHASE),
         currency: normalizeISO4217Currency(source.currency, 'CNY'),
-        amountMinor: normalizeAmountMinor(source.amountMinor, 0),
+        amountMinor: !Object.prototype.hasOwnProperty.call(source, 'amountMinor')
+            ? 0
+            : (isAmountMinor(source.amountMinor)
+                ? source.amountMinor
+                : (() => { throw formalError('amountMinor must be a non-negative safe integer'); })()),
     });
 }
 
@@ -1468,6 +1472,7 @@ const FORMAL_V2_DETAIL_KEYS = Object.freeze({
 const FORMAL_V2_OWNED_KEYS = Object.freeze([
     'id', 'kind', 'name', 'status', 'currency',
     'acquiredOn', 'statusChangedOn', 'categoryId', 'tagIds', 'cover', 'notes',
+    'includeInAssetTotal',
     'createdAt', 'updatedAt', 'details',
     'indexBlockId', 'relatedNotes',
     'brandId', 'channelId',
@@ -1714,6 +1719,11 @@ function normalizeFormalV2Asset(value, options) {
             ? (isISO4217Currency(opts.currency) ? String(opts.currency).trim().toUpperCase() : null)
             : 'CNY');
     if (!currency) throw formalError('currency must be ISO 4217');
+    if (status !== ASSET_STATUS.WISHLIST
+        && formalHasOwn(source, 'includeInAssetTotal')
+        && typeof source.includeInAssetTotal !== 'boolean') {
+        throw formalError('includeInAssetTotal must be a boolean');
+    }
 
     const baseFields = {
         id: id,
@@ -1758,6 +1768,7 @@ function normalizeFormalV2Asset(value, options) {
         brandId: normalizeFormalDirectoryRef(source.brandId, 'brandId'),
         channelId: normalizeFormalDirectoryRef(source.channelId, 'channelId'),
         notes: formalString(source.notes, '', 5000, false, 'notes'),
+        includeInAssetTotal: source.includeInAssetTotal == null ? true : source.includeInAssetTotal,
         acquiredOn: formalDate(source.acquiredOn, opts.today || now, false, 'acquiredOn', formalHasOwn(source, 'acquiredOn')),
         statusChangedOn: formalDate(source.statusChangedOn, opts.today || now, false, 'statusChangedOn', formalHasOwn(source, 'statusChangedOn')),
         details: details,
@@ -1795,6 +1806,10 @@ function validateFormalV2Asset(value) {
             if (!Object.prototype.hasOwnProperty.call(expected, 'brandId')) expected.brandId = null;
             if (!Object.prototype.hasOwnProperty.call(expected, 'channelId')) expected.channelId = null;
         }
+        if (expected.status !== ASSET_STATUS.WISHLIST
+            && !Object.prototype.hasOwnProperty.call(expected, 'includeInAssetTotal')) {
+            expected = Object.assign({}, expected, { includeInAssetTotal: true });
+        }
         const exact = formalDeepEqual(normalized, expected);
         return validationResult(exact ? [] : ['asset must already be in canonical formal-v2 form']);
     } catch (error) {
@@ -1812,7 +1827,7 @@ function normalizeFormalV2AssetPatch(asset, patch) {
     }
     const allowed = current.status === ASSET_STATUS.WISHLIST
         ? ['name', 'status', 'currency', 'cover', 'updatedAt', 'wishlist']
-        : ['name', 'status', 'currency', 'acquiredOn', 'statusChangedOn', 'categoryId', 'tagIds', 'cover', 'notes', 'updatedAt', 'details', 'indexBlockId', 'relatedNotes', 'brandId', 'channelId'];
+        : ['name', 'status', 'currency', 'acquiredOn', 'statusChangedOn', 'categoryId', 'tagIds', 'cover', 'notes', 'includeInAssetTotal', 'updatedAt', 'details', 'indexBlockId', 'relatedNotes', 'brandId', 'channelId'];
     assertFormalKnownKeys(source, allowed, 'patch');
     const result = Object.assign({}, source);
     if (Object.prototype.hasOwnProperty.call(source, 'details')) {
@@ -2322,7 +2337,7 @@ function computeStats(assets, financialEvents, subscriptionPeriods) {
     const byCurrency = Object.create(null);
     const allFinancialEvents = financialEvents || [];
     active.forEach(asset => {
-        if (!isFormalKind(asset.kind)) return;
+        if (!isFormalKind(asset.kind) || asset.includeInAssetTotal === false) return;
         const assetEvents = allFinancialEvents.filter(event => event && event.assetId === asset.id);
         const projection = projectFormalFinancials(asset, assetEvents);
         const bucket = byCurrency[asset.currency] || { currency: asset.currency, netAmountMinor: 0, dailyAmountMinor: 0, assetCount: 0 };
@@ -2759,6 +2774,9 @@ function buildFormalReport(snapshot, filterInput, options) {
         const acquired = parseRecordedDate(asset.acquiredOn);
         return acquired && isWithinReportRange(acquired, window);
     });
+    const includedInAssetTotal = new Set(selected
+        .filter(asset => asset.status === ASSET_STATUS.ACTIVE && asset.includeInAssetTotal !== false)
+        .map(asset => asset.id));
     const cards = selected.map((asset, index) => {
         const path = 'selectedAssets[' + index + '](' + asset.id + ')';
         try {
@@ -2864,7 +2882,7 @@ function buildFormalReport(snapshot, filterInput, options) {
             });
         }
         incrementFormalMinorBucket(report.amounts.acquisitionByCurrency, card.currency, 'amountMinor', card.acquisition.amountMinor, 'assetCount');
-        if (card.status === ASSET_STATUS.ACTIVE) {
+        if (card.status === ASSET_STATUS.ACTIVE && includedInAssetTotal.has(card.id)) {
             if (!hasOwn(report.amounts.netByCurrency, card.currency)) report.amounts.netByCurrency[card.currency] = {
                 currency: card.currency, netAmountMinor: 0, dailyAmountMinor: 0, assetCount: 0,
             };
@@ -2900,9 +2918,11 @@ function buildFormalReport(snapshot, filterInput, options) {
                 saleBucket.assetCount = safeAddFormal(saleBucket.assetCount, 1, 'retiredSaleByCurrency.assetCount');
             }
         }
-        if (!hasOwn(report.rankings.byCurrency, card.currency)) report.rankings.byCurrency[card.currency] = [];
-        report.rankings.byCurrency[card.currency].push({ assetId: card.id, name: card.name,
-            acquisitionAmountMinor: card.financials.acquisitionAmountMinor, netAmountMinor: card.financials.cashTotals.netAmountMinor });
+        if (card.status === ASSET_STATUS.ACTIVE && includedInAssetTotal.has(card.id)) {
+            if (!hasOwn(report.rankings.byCurrency, card.currency)) report.rankings.byCurrency[card.currency] = [];
+            report.rankings.byCurrency[card.currency].push({ assetId: card.id, name: card.name,
+                acquisitionAmountMinor: card.financials.acquisitionAmountMinor, netAmountMinor: card.financials.cashTotals.netAmountMinor });
+        }
         const recorded = card.financials.cashTotals;
         if (!hasOwn(report.amounts.recordedFinancialsByCurrency, card.currency)) {
             report.amounts.recordedFinancialsByCurrency[card.currency] = {

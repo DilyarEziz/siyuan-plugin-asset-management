@@ -463,7 +463,7 @@ async function buildWorld() {
         const retireSection = card.querySelector('[data-retire-section]');
         assert.ok(retireSection, 'C-6 sold asset has a retire section for its extra rows');
         assert.equal(retireSection.querySelector('.am-product-section__title').textContent, '退役', 'C-6 retire section title');
-        assert.deepEqual(rowValues(retireSection).map(item => [item.label, item.value]), [['转让价格', '¥260.00'], ['退役备注', '同城面交']], 'C-6 sold asset shows sale price and retire note');
+        assert.deepEqual(rowValues(retireSection).map(item => [item.label, item.value]), [['现金盈亏', '-¥738.00'], ['转让价格', '¥260.00'], ['退役备注', '同城面交']], 'C-6 sold asset shows cash profit/loss, sale price and retire note');
         assert.equal(retireSection.querySelector('.am-metric-strip'), null, 'C-6 the strip is not inside the retire section');
         const costRows = rowValues(sectionByTitle(card, '成本'));
         assert.deepEqual(costRows.map(item => [item.label, item.value]), [['购买价格', '¥998.00'], ['净成本', '¥738.00']], 'C-6 cost section lists price and net when they differ');

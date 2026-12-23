@@ -1,6 +1,6 @@
-# 当前 formal-v2 边界（截至 v2.5.0）
+# 当前 formal-v2 边界（截至 v3.2.0）
 
-本文件描述当前 formal-v2 生产数据边界，截至 v2.5.0。所有文件均使用严格白名单校验；未知字段、非法外键、不兼容 wrapper 会 fail-closed，不会在读取时静默修复或回写。仅下文明确列出的存量缺键兼容会在读取时补齐内存 canonical 值。
+本文件描述当前 formal-v2 生产数据边界，截至 v3.2.0。所有文件均使用严格白名单校验；未知字段、非法外键、不兼容 wrapper 会 fail-closed，不会在读取时静默修复或回写。仅下文明确列出的存量缺键兼容会在读取时补齐内存 canonical 值。
 
 ## 版本迁移
 
@@ -13,7 +13,8 @@ v0.18 引入 formal-v2 schemaGeneration。v0.17 的 formal-v1 数据**不会自�
 - `kind` 仅为：`physical`、`virtualSubscription`、`virtualPerpetual`、`prepaidAmount`、`prepaidCount`。
 - `status` 仅为：`active`、`retired`（owned）、`wishlist`（极简 schema）。**v2.7.0 起全部 owned kind 均允许 `retired`**（快速退役入口：买断用完、实物丢弃、预付弃用、订阅放弃续订）；此前"retired 仅 physical"的写入不变量已删除。旧数据从未存在非实物 retired 资产（当时写入被拒），放宽为纯增量约束，存量文件校验行为不变，无迁移无重置。订阅到期的"显示为退役"仍是投影口径（`isEffectivelyRetired`），与 `status` 字段无关。
 - `categoryId` 可选且受控；允许值为 `digital/appliance/home/otherPhysical`（physical）、`member/software/service/domain/ai/otherVirtual`（virtual；买断仅 `software` / `otherVirtual`）、`prepaidAmount`（金额预付）和 `prepaidCount`（次数预付）。旧 `category` 不是正式字段。
-- canonical owned 顶层字段：`id`（小写 UUID）、`kind`、`name`、`status`、`currency`（ISO 4217）、`acquiredOn`、`statusChangedOn`、`categoryId`、`tagIds`（最多 3 个 UUID 外键）、`cover`、`notes`、`createdAt`、`updatedAt`、`details`、`indexBlockId`、`relatedNotes`。
+- canonical owned 顶层字段：`id`（小写 UUID）、`kind`、`name`、`status`、`currency`（ISO 4217）、`acquiredOn`、`statusChangedOn`、`categoryId`、`tagIds`（最多 3 个 UUID 外键）、`cover`、`notes`、`includeInAssetTotal`、`createdAt`、`updatedAt`、`details`、`indexBlockId`、`relatedNotes`。
+- `includeInAssetTotal` 仅用于 owned 资产，必须是布尔值，默认 `true`；为 `false` 时不计入在役资产总额、日均合计和价格排行，但资产及其财务流水仍完整保留。v3.1.x 及更早存量缺键时读取为 `true`，写入会补齐 canonical 键。
 - `indexBlockId` 仅用于 owned 资产，值为索引文档中该资产块的非空 ID（最长 64 字符）或 `null`；wishlist 极简 schema 不携带该字段。
 - `relatedNotes` 仅用于 owned 资产，是手动关联笔记数组；元素严格为 `{ id, title, addedAt }`，其中 `id` 非空、`title` 最长 200 字符、`addedAt` 为 UTC ISO instant，并按 `id` 去重。
 - ≤2.4.2 写入的 owned 资产可能缺少 `indexBlockId` / `relatedNotes`；读取时分别等价为 `null` / `[]`，写入路径始终输出两个 canonical 键，无迁移无重置。
@@ -56,7 +57,7 @@ v0.18 引入 formal-v2 schemaGeneration。v0.17 的 formal-v1 数据**不会自�
 
 ## 金额与财务流水
 
-`financialEvents.json` 是一切货币金额的**唯一真值**。每条记录固定包含 `assetId`、`occurredAt`、`effectiveDate`、`currency`、非负安全整数 `amountMinor`、`direction` 和 `eventType`。
+`financialEvents.json` 是一切货币金额的**唯一真值**。每条记录固定包含 `assetId`、`occurredAt`、`effectiveDate`、`currency`、非负安全整数 `amountMinor`、`direction` 和 `eventType`。缺少金额时按历史默认补为 0；显式的 `null`、负数、非整数或超出安全整数范围会拒绝整条事件，聚合溢出也会 fail-closed，原始数据不会被静默改写。
 
 - `eventType`：`purchase`、`additionalCost`、`maintenance`、`subscriptionPayment`、`prepaidCharge`、`prepaidConsumption`、`sale`、`refund`、`income`、`adjustment`。
 - 维保和订阅周期单向引用各自的 financial event；不在 financial event 反向冗余 ID，以避免双向同步真值。
