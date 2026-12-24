@@ -1367,6 +1367,22 @@ function subtractBillingCycle(startDate, cycle) {
     return new Date(Date.UTC(year, month, Math.min(day, lastDay))).toISOString().slice(0, 10);
 }
 
+/**
+ * Default date range for a backfilled billing period immediately before a known period.
+ * The next period's start is authoritative for the inclusive end boundary. This matters
+ * when subtractBillingCycle clamps a day that does not exist in the previous month:
+ * adding the cycle back to the clamped date can end one day before the real boundary.
+ */
+function getSubscriptionBackfillDefaultDates(laterStartDate, cycle, floor, upper) {
+    const previousDay = addBusinessDays(laterStartDate, -1);
+    let startDate = subtractBillingCycle(laterStartDate, cycle);
+    if (!previousDay || !startDate) return { startDate: '', endDate: '' };
+    if (floor && startDate < floor) startDate = floor;
+    const endDate = upper && upper < previousDay ? upper : previousDay;
+    if (startDate > endDate) return { startDate: '', endDate: '' };
+    return { startDate: startDate, endDate: endDate };
+}
+
 /** A billing period includes both endpoints: [startDate, endDate]. */
 function getSubscriptionPeriodEnd(startDate, cycle) {
     const nextStart = addBillingCycle(startDate, cycle);
@@ -1602,6 +1618,7 @@ module.exports = {
     addBillingCycle: addBillingCycle,
     getSubscriptionPeriodEnd: getSubscriptionPeriodEnd,
     subtractBillingCycle: subtractBillingCycle,
+    getSubscriptionBackfillDefaultDates: getSubscriptionBackfillDefaultDates,
     getFormalNextImportantDate: getFormalNextImportantDate,
     normalizeFormalTagIds: normalizeFormalTagIds,
     normalizeFormalCategoryId: normalizeFormalCategoryId,

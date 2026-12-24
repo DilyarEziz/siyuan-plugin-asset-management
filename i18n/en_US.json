@@ -1557,13 +1557,13 @@
   "periodProgressAria": "Period progress",
   "usageProgressAria": "Usage progress",
   "homeRetiredDivider": "Retired",
-  "formIncludeInAssetTotal": "Include in asset total",
-  "formIncludeInAssetTotalHint": "Excluded from the active asset total when turned off",
+  "formAssetTotalRecord": "Record in asset total",
+  "formAssetTotalInclude": "Include",
+  "formAssetTotalExclude": "Exclude",
   "purchaseAmountRequired": "Enter a purchase price, or restore the original amount",
   "subscriptionAmountRequired": "Enter the current subscription price, or restore the original amount",
   "retireCashProfit": "Cash profit/loss",
   "wishlistSearchLabel": "Search wishlist",
-  "wishlistSearchPlaceholder": "Search by name, reason, or type",
   "wishlistSearchEmpty": "No wishlist items match your search",
-  "wishlistPriceRange": "Lowest {min} · highest {max}"
+  "searchClear": "Clear search"
 }

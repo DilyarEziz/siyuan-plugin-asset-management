@@ -59,7 +59,8 @@ function createFakeContainer() {
 function createFakeInput(value) {
     return {
         value,
-        matches: selector => selector === '.am-search-box__input',
+        matches: selector => selector === '.am-search-box__input'
+            || selector === '[data-home-search].am-search-box__input',
     };
 }
 

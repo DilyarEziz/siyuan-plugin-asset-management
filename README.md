@@ -15,10 +15,14 @@ Your personal asset keeper in SiYuan · Wishlist / Active / Retired · Daily cos
 
 ### v3.2.0
 
-- Added an “Include in asset total” switch. Excluded assets remain available in lists, history and exports, while active total amount, daily total and price rankings omit them.
+- Added “Record in asset total” with Include / Exclude choices. Excluded assets remain available in lists, history and exports, while active total amount, daily total and price rankings omit them.
 - Purchase prices can be corrected from the edit form. The edit intent survives rerenders across all five asset kinds, and clearing an existing price blocks saving.
 - Retired details now show cash profit/loss, with signed money formatting for net cost, daily cost and final daily cost.
-- Wishlist search covers name, reason and asset type, with per-currency lowest and highest expected prices; prepaid details expose balance, remaining uses and transactions.
+- The three equal-width tabs show product totals beside Wishing, Purchased and Abandoned. Each history tab counts a product only once. Search the wishlist by name, reason or type from the top bar and clear the search with one tap. Filtering the list leaves the totals unchanged. Wishlist cards are more compact and show numeric heartbeat counts.
+- Asset status, subscription / perpetual and prepaid amount / count choices use consistent segmented buttons, preserving exclusive selection, keyboard access and form updates. Retired details keep the edit entry, with restoration available in supported asset forms and the existing home-menu Reactivate entry preserved.
+- Fixed home and report rendering for negative daily costs, including plugin startup and list / matrix switching. Matrix cards place Renew beside the daily cost and keep their alignment in narrow panels.
+- Fixed gaps when adding past subscription periods across month ends or leap days. The default start is one selected cycle before the next period, or the first day of the gap if later. The default end is the day before the next period starts, capped at today. Both dates are included.
+- Prepaid details expose balance, remaining uses and transactions.
 
 ### v3.1.0
 

@@ -1557,13 +1557,13 @@
   "periodProgressAria": "本期进度",
   "usageProgressAria": "使用进度",
   "homeRetiredDivider": "已退役",
-  "formIncludeInAssetTotal": "计入资产总额",
-  "formIncludeInAssetTotalHint": "关闭后不计入在役资产总额",
+  "formAssetTotalRecord": "总资产记录",
+  "formAssetTotalInclude": "计入",
+  "formAssetTotalExclude": "不计入",
   "purchaseAmountRequired": "请填写购买价格；如需保持原价，请恢复原金额",
   "subscriptionAmountRequired": "请填写本期订阅价格；如需保持原价，请恢复原金额",
   "retireCashProfit": "现金盈亏",
   "wishlistSearchLabel": "搜索种草",
-  "wishlistSearchPlaceholder": "搜索名称、理由或类型",
   "wishlistSearchEmpty": "没有匹配的种草项目",
-  "wishlistPriceRange": "最低 {min} · 最高 {max}"
+  "searchClear": "清除搜索"
 }

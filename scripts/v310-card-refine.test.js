@@ -15,7 +15,7 @@
  *     M-4 _formatSignedMinor：负数补符号、null 回落
  *   C. 产品卡（实物 / 订阅 / 买断 / 预付金额 / 预付次数 / 种草）
  *     C-1 在役卡：顶部摘要条（主题色变体），每类三格的 key 与数值；无退役入口
- *     C-2 退役卡：灰色摘要条（退役日期 / 服役时长 / 最终日均）；徽章「已退役」；「重新启用」在底部操作区
+ *     C-2 退役卡：灰色摘要条（退役日期 / 服役时长 / 最终日均）；徽章「已退役」；底部只有编辑设置入口
  *     C-3 订阅：在役 = 状态块 + 自动续费；过期 = 已过期；退役 = 到期日 + 自动续费记录 + 提醒，无「续订」入口
  *     C-4 买断：在役 = 「授权期限：永久买断」；退役后不出现「永久·无到期」
  *     C-5 预付：使用进度块；退役后收起快捷操作、保留「预付流水」、有效期不倒计时、剩余提示
@@ -29,8 +29,8 @@
  *     H-3 矩阵卡固定槽位顺序；类型 chip 在封面行；可选操作行在分隔线之上；日均线在底部
  *     H-4 底部统一「标签 + 数值」；不含 am-card-daily-icon
  *     H-5 列表卡保持 top → 分隔线 → 底部 顺序（两列列表等高的结构前提）
- *   A. 卡片内操作
- *     A-1 「重新启用」：确认后 setStatus(active) + 提示 + 详情卡原位换新（摘要条回到在役态）
+ *   A. 编辑与卡片操作
+ *     A-1 详情卡仅保留编辑入口；编辑恢复在役通过 setStatus(active) 写 restored 事件
  *     A-2 退役订阅「自动续费」记录开关：切换后详情卡原位换新，提醒行随之消失
  *   I. i18n / 样式静态契约（含两列列表等高）
  *
@@ -41,7 +41,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHarness } = require('./formal-workflow-harness');
+const { createHarness, wireForms } = require('./formal-workflow-harness');
 const { formatAmountMinor, daysBetween, todayISO } = require('../api/algorithms');
 const { getSubscriptionPeriodEnd, newFormalV2Asset } = require('../api/assets');
 const { describeWishlistHeartbeat } = require('../api/report');
@@ -297,11 +297,7 @@ async function buildWorld() {
             assert.equal(cellText(card, 'final-daily').value, formatAmountMinor(info.finalDailyMinor, 'CNY') + '/天', 'C-2 strip final daily with per-day unit: ' + key);
             assert.equal(cellText(card, 'final-daily').sub, '服役期均摊', 'C-2 final daily sub: ' + key);
             assert.equal(card.querySelector('.am-product-card__status').textContent.trim(), '已退役', 'C-2 status badge reads 已退役: ' + key);
-            const reactivate = card.querySelector('[data-formal-reactivate]');
-            assert.ok(reactivate, 'C-2 retired card has a reactivate entry: ' + key);
-            assert.ok(reactivate.closest('.am-product-card__actions'), 'C-2 reactivate entry lives in the footer actions: ' + key);
-            assert.equal(reactivate.textContent.trim(), '重新启用', 'C-2 reactivate label: ' + key);
-            assert.equal(card.querySelectorAll('[data-formal-reactivate]').length, 1, 'C-2 exactly one reactivate entry: ' + key);
+            assert.equal(card.querySelector('[data-formal-reactivate]'), null, 'C-2 retired card has no duplicate reactivate entry: ' + key);
             assert.equal(cell(card, 'companion'), null, 'C-2 retired card has no 陪伴 cell: ' + key);
             assert.doesNotMatch(body.textContent, /陪伴/, 'C-2 retired card has no 陪伴 text: ' + key);
             assert.ok(card.querySelector('.am-product-card__actions [data-formal-edit]'), 'C-2 retired card keeps the edit entry: ' + key);
@@ -591,38 +587,34 @@ async function buildWorld() {
         assert.match(list, /^<div class="am-asset-item am-formal-card /, 'H-5 list card root class unchanged');
     }
 
-    // ---------- A-1：卡片内「重新启用」 ----------
+    // ---------- A-1：详情卡编辑设置恢复在役 ----------
     {
         const world = await buildWorld();
         const p2 = world.p;
         const m2 = world.made;
         const card = await openCard(p2, m2.perpRetired.id);
-        const button = card.querySelector('.am-product-card__actions [data-formal-reactivate]');
-        button.onclick();
-        const mask = world.h.document.body.querySelector('.am-plugin-confirm-mask');
-        assert.ok(mask, 'A-1 reactivate opens scoped confirm');
-        assert.match(mask.textContent, /重新启用/);
-        await mask.querySelector('[data-scoped-confirm-ok]').onclick();
+        assert.equal(card.querySelector('[data-formal-reactivate]'), null, 'A-1 retired card has no duplicate reactivate button');
+        const editButton = card.querySelector('[data-formal-edit]');
+        assert.ok(editButton, 'A-1 retired card keeps edit settings');
+        editButton.onclick();
+        const mask = world.h.document.body.querySelector('.am-plugin-form-mask, .am-edit-sheet-mask, .am-plugin-confirm-mask');
+        assert.ok(mask, 'A-1 edit opens the asset form');
+        wireForms(mask);
+        const activePill = mask.querySelector('[data-status-pill="active"]');
+        assert.ok(activePill, 'A-1 edit form exposes active status');
+        activePill.onclick();
+        const form = mask.querySelector('form');
+        await form.onsubmit({ preventDefault() {}, currentTarget: form });
         await Promise.resolve();
         const after = p2.assets.find(item => item.id === m2.perpRetired.id);
-        assert.equal(after.status, 'active', 'A-1 reactivate sets status active');
-        assert.ok(p2.toasts.some(text => text.includes('已恢复在役')), 'A-1 reactivate toasts');
+        assert.equal(after.status, 'active', 'A-1 edit restore sets status active');
         const lifecycle = (p2._lifecycleEvents || []).filter(event => event.assetId === m2.perpRetired.id);
-        assert.ok(lifecycle.some(event => event.kind === 'restored'), 'A-1 reactivate records restored lifecycle');
-        const reopened = p2._productCardHost.querySelector('.am-product-card');
-        assert.ok(reopened, 'A-1 product card is reopened in place');
-        assert.equal(reopened.querySelector('.am-metric-strip--retired'), null, 'A-1 reopened card has no retired strip');
-        assert.ok(reopened.querySelector('.am-metric-strip [data-metric="price"]'), 'A-1 reopened card shows the active strip again');
-        assert.equal(reopened.querySelector('[data-formal-reactivate]'), null, 'A-1 reopened card has no reactivate entry');
-        assert.equal(reopened.querySelector('.am-product-card__status').textContent.trim(), '服役中', 'A-1 reopened card badge is back to 服役中');
-        assert.equal(p2._productCardHost.querySelectorAll('.am-product-card-mask').length, 1, 'A-1 exactly one card after in-place refresh');
+        assert.ok(lifecycle.some(event => event.kind === 'restored'), 'A-1 edit restore records restored lifecycle');
         p2.closeProductCard();
 
         // 守卫：在役资产没有入口；直接调用也是 no-op
         const activeCard = await openCard(p2, m2.perpActive.id);
         assert.equal(activeCard.querySelector('[data-formal-reactivate]'), null, 'A-1 active card has no reactivate entry');
-        p2._reactivateFromCard(m2.perpActive.id, p2._productCardHost);
-        assert.equal(world.h.document.body.querySelector('.am-plugin-confirm-mask'), null, 'A-1 guard: non-retired asset is a no-op');
         p2.closeProductCard();
     }
 

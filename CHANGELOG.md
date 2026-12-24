@@ -6,10 +6,14 @@
 
 ### v3.2.0
 
-- 新增「计入资产总额」开关；关闭后资产仍保留在列表、历史和导出中，但不参与在役总金额、日均合计和价格排行。
+- 新增「总资产记录」选项，可选「计入 / 不计入」。不计入的资产仍保留在列表、历史和导出中，但不参与在役总金额、日均合计和价格排行。
 - 已购资产可以编辑购买价格，表单重绘和五类资产保存路径都会保留编辑状态；主动清空已有价格会阻止保存。
 - 退役详情增加现金盈亏，净成本、日均和最终日均使用带符号的安全金额格式。
-- 种草池支持按名称、理由和类型搜索，显示各币种期望价格区间；预付详情补充余额、剩余次数和流水展示。
+- 「种草中」「已购买」「已拔草」三个等宽标签各自显示产品总数，同一产品在每个历史标签中只计一次。可从顶栏按名称、理由和资产类型搜索种草项目，一键清除搜索。搜索只筛选列表，标签总数保持不变。种草卡片更紧凑，心动值用数字显示。
+- 资产状态、订阅 / 买断及金额储值 / 次数权益采用统一分段按钮，保留互斥状态、键盘操作和表单联动。退役详情保留编辑入口，可在适用资产的编辑表单中恢复在役，首页菜单的重新启用入口保持不变。
+- 修复负日均成本导致首页或报表渲染失败的问题，重开插件和切换列表 / 矩阵视图时均保留负号。矩阵卡片的续订按钮与日均同行，窄面板下保持卡片对齐。
+- 修复补录历史订阅时跨月末或闰日可能漏算天数的问题。默认开始日从后一期开始日倒推一个所选周期，最早到空档首日；默认结束日为后一期开始日的前一天，最晚到今天。起止日均计入周期。
+- 预付详情补充余额、剩余次数和流水信息。
 
 ### v3.1.0
 
@@ -430,10 +434,14 @@
 
 ### v3.2.0
 
-- Added an “Include in asset total” switch. Excluded assets remain available in lists, history and exports, while active total amount, daily total and price rankings omit them.
+- Added “Record in asset total” with Include / Exclude choices. Excluded assets remain available in lists, history and exports, while active total amount, daily total and price rankings omit them.
 - Purchase prices can be corrected from the edit form. The edit intent survives rerenders across all five asset kinds, and clearing an existing price blocks saving.
 - Retired details now show cash profit/loss, with signed money formatting for net cost, daily cost and final daily cost.
-- Wishlist search covers name, reason and asset type, with per-currency expected price ranges. Prepaid details include balances, remaining uses and transaction history.
+- The three equal-width tabs show product totals beside Wishing, Purchased and Abandoned. Each history tab counts a product only once. Search the wishlist by name, reason or type from the top bar and clear the search with one tap. Filtering the list leaves the totals unchanged. Wishlist cards are more compact and show numeric heartbeat counts.
+- Asset status, subscription / perpetual and prepaid amount / count choices use consistent segmented buttons, preserving exclusive selection, keyboard access and form updates. Retired details keep the edit entry, with restoration available in supported asset forms and the existing home-menu Reactivate entry preserved.
+- Fixed home and report rendering for negative daily costs, including plugin startup and list / matrix switching. Matrix cards place Renew beside the daily cost and keep their alignment in narrow panels.
+- Fixed gaps when adding past subscription periods across month ends or leap days. The default start is one selected cycle before the next period, or the first day of the gap if later. The default end is the day before the next period starts, capped at today. Both dates are included.
+- Prepaid details expose balance, remaining uses and transactions.
 
 ### v3.1.0
 

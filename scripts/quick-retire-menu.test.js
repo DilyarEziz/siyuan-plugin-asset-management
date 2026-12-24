@@ -50,7 +50,7 @@ function menuLabels(plugin, id, document) {
     {
         const a = asset(createStableId(), 'virtualPerpetual', '买断软件');
         const h = createHarness([a]);
-        assert.deepEqual(menuLabels(h.plugin, a.id, h.document), ['编辑', '标记退役', '删除'], 'active perpetual menu has retire item');
+        assert.deepEqual(menuLabels(h.plugin, a.id, h.document), ['编辑', '标记退役', '删除'], 'active perpetual menu retains retire and delete actions');
     }
 
     // T2: 买断 retired 菜单 → 重新启用 + 列表刷新
@@ -63,8 +63,9 @@ function menuLabels(plugin, id, document) {
         h.document.body.appendChild(target);
         h.plugin.openItemMenu(a.id, target);
         const buttons = Array.from(h.document.body.querySelectorAll('.am-dropdown--item [data-pick-idx]'));
-        assert.ok(buttons[1].textContent === '重新启用', 'retired asset shows reactivate');
-        buttons[1].onclick({ preventDefault() {}, stopPropagation() {} });
+        const reactivate = buttons.find(button => button.textContent === '重新启用');
+        assert.ok(reactivate, 'retired asset shows reactivate');
+        reactivate.onclick({ preventDefault() {}, stopPropagation() {} });
         await flushDialog();
         const after = h.plugin.assets.find(x => x.id === a.id);
         assert.ok(after.status === 'active', 'reactivate sets status active');
@@ -85,19 +86,19 @@ function menuLabels(plugin, id, document) {
     {
         const physical = asset(createStableId(), 'physical', '实物资产');
         const h1 = createHarness([physical]);
-        assert.deepEqual(menuLabels(h1.plugin, physical.id, h1.document), ['编辑', '删除'], 'physical menu has no quick retire (edit-form retire only)');
+        assert.deepEqual(menuLabels(h1.plugin, physical.id, h1.document), ['编辑', '删除'], 'physical menu does not expose total setting');
 
         const sub = asset(createStableId(), 'virtualSubscription', '订阅资产');
         const h2 = createHarness([sub]);
-        assert.deepEqual(menuLabels(h2.plugin, sub.id, h2.document), ['编辑', '删除'], 'subscription menu has no quick retire');
+        assert.deepEqual(menuLabels(h2.plugin, sub.id, h2.document), ['编辑', '删除'], 'subscription menu does not expose total setting');
 
         const prepaidAmount = asset(createStableId(), 'prepaidAmount', '储值卡');
         const h3 = createHarness([prepaidAmount]);
-        assert.deepEqual(menuLabels(h3.plugin, prepaidAmount.id, h3.document), ['编辑', '标记退役', '删除'], 'prepaidAmount menu has retire item');
+        assert.deepEqual(menuLabels(h3.plugin, prepaidAmount.id, h3.document), ['编辑', '标记退役', '删除'], 'prepaidAmount menu retains retire and delete actions');
 
         const prepaidCount = asset(createStableId(), 'prepaidCount', '次卡');
         const h4 = createHarness([prepaidCount]);
-        assert.deepEqual(menuLabels(h4.plugin, prepaidCount.id, h4.document), ['编辑', '标记退役', '删除'], 'prepaidCount menu has retire item');
+        assert.deepEqual(menuLabels(h4.plugin, prepaidCount.id, h4.document), ['编辑', '标记退役', '删除'], 'prepaidCount menu retains retire and delete actions');
     }
 
     // T5: 菜单快速退役（买断）→ 确认弹窗 → setStatus retired + 列表刷新
@@ -110,7 +111,7 @@ function menuLabels(plugin, id, document) {
         h.document.body.appendChild(target);
         h.plugin.openItemMenu(a.id, target);
         const buttons = Array.from(h.document.body.querySelectorAll('.am-dropdown--item [data-pick-idx]'));
-        buttons[1].onclick({ preventDefault() {}, stopPropagation() {} });
+        buttons.find(button => button.textContent === '标记退役').onclick({ preventDefault() {}, stopPropagation() {} });
         const mask = h.document.body.querySelector('.am-plugin-confirm-mask');
         assert.ok(mask, 'quick retire opens scoped confirm');
         assert.ok(mask.querySelector('.am-confirm__title').textContent.includes('标记退役'), 'confirm title is retire');

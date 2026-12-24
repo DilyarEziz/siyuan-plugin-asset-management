@@ -13,7 +13,7 @@ v0.18 引入 formal-v2 schemaGeneration。v0.17 的 formal-v1 数据**不会自�
 - `kind` 仅为：`physical`、`virtualSubscription`、`virtualPerpetual`、`prepaidAmount`、`prepaidCount`。
 - `status` 仅为：`active`、`retired`（owned）、`wishlist`（极简 schema）。**v2.7.0 起全部 owned kind 均允许 `retired`**（快速退役入口：买断用完、实物丢弃、预付弃用、订阅放弃续订）；此前"retired 仅 physical"的写入不变量已删除。旧数据从未存在非实物 retired 资产（当时写入被拒），放宽为纯增量约束，存量文件校验行为不变，无迁移无重置。订阅到期的"显示为退役"仍是投影口径（`isEffectivelyRetired`），与 `status` 字段无关。
 - `categoryId` 可选且受控；允许值为 `digital/appliance/home/otherPhysical`（physical）、`member/software/service/domain/ai/otherVirtual`（virtual；买断仅 `software` / `otherVirtual`）、`prepaidAmount`（金额预付）和 `prepaidCount`（次数预付）。旧 `category` 不是正式字段。
-- canonical owned 顶层字段：`id`（小写 UUID）、`kind`、`name`、`status`、`currency`（ISO 4217）、`acquiredOn`、`statusChangedOn`、`categoryId`、`tagIds`（最多 3 个 UUID 外键）、`cover`、`notes`、`includeInAssetTotal`、`createdAt`、`updatedAt`、`details`、`indexBlockId`、`relatedNotes`。
+- canonical owned 顶层字段：`id`（小写 UUID）、`kind`、`name`、`status`、`currency`（ISO 4217）、`acquiredOn`、`statusChangedOn`、`categoryId`、`tagIds`（最多 3 个 UUID 外键）、`cover`、`notes`、`includeInAssetTotal`、`createdAt`、`updatedAt`、`details`、`indexBlockId`、`relatedNotes`、`brandId`、`channelId`。
 - `includeInAssetTotal` 仅用于 owned 资产，必须是布尔值，默认 `true`；为 `false` 时不计入在役资产总额、日均合计和价格排行，但资产及其财务流水仍完整保留。v3.1.x 及更早存量缺键时读取为 `true`，写入会补齐 canonical 键。
 - `indexBlockId` 仅用于 owned 资产，值为索引文档中该资产块的非空 ID（最长 64 字符）或 `null`；wishlist 极简 schema 不携带该字段。
 - `relatedNotes` 仅用于 owned 资产，是手动关联笔记数组；元素严格为 `{ id, title, addedAt }`，其中 `id` 非空、`title` 最长 200 字符、`addedAt` 为 UTC ISO instant，并按 `id` 去重。
@@ -41,6 +41,7 @@ v0.18 引入 formal-v2 schemaGeneration。v0.17 的 formal-v1 数据**不会自�
   - `virtual` → 选订阅/买断 → 对应表单
   - `prepaid` → 选金额/次数 → 对应表单
 - 旧字段（**已删除**）：`categoryId`、`tagIds`、`notes`、`reason`（在 wishlist 上保留为可选 `reason` 字段，max 500 字符）、`status`、`acquiredOn`、`statusChangedOn`、`reminderPolicy`、`details`。
+- v3.2.0 的三个种草子标签数量仅为只读投影，不增加主表或 sidecar 字段。种草中取当前 wishlist 产品总数，搜索仅筛选列表，不改变标签数量。已购买和已拔草分别筛选对应终态事件，按 `sourceWishlistId` 去重并保留最新事件，标签计数与各自历史列表使用同一投影。
 
 ## 索引文档设置
 
@@ -89,13 +90,14 @@ v0.18 引入 formal-v2 schemaGeneration。v0.17 的 formal-v1 数据**不会自�
 
 - **补录历史订阅周期**：`backfillSubscriptionPeriod` 在同一事务创建 `subscriptionPayment` financial event（`effectiveDate = startDate`）+ billing period + lifecycle（`kind='statusChanged'`、`details.action='subscriptionPeriodBackfilled'`）+ operationLog（type `subscription-backfill`）。
   - 仅用于历史：`endDate` 不得晚于今天；未来的周期走续订。
-  - **不改** `details.billingPlan.cycle` / `autoRenew` / `status`——计费周期只用于推算默认结束日，不落盘（补一段历史上的月付不得改写当前年付计划）；`acquiredOn` 按下文「开始日期跟随订阅历程」同步。
+  - **不改** `details.billingPlan.cycle` / `autoRenew` / `status`——所选计费周期只用于推算默认起止日期，不落盘（补一段历史上的月付不得改写当前年付计划）；`acquiredOn` 按下文「开始日期跟随订阅历程」同步。
   - 与既有有效周期不得重叠，允许空档。
 - **开始日期跟随订阅历程**：订阅资产存在有效周期、且最早一期的开始日不晚于今天时，`acquiredOn` ≡ 最早一期的开始日。由补录、编辑周期起止、删除周期在同一事务内同步（变更写入对应 lifecycle 事件的 `fromAcquiredOn / toAcquiredOn`），产品卡的「开始日期 / 陪伴」、编辑表单的开始日期、列表与报表随之保持一致。两类情况不处理：没有有效周期（indeterminate，开始日期仍以资产记录为准）；最早一期在今天之后（订阅尚未开始，开始日期不得被带到未来）。续订只追加更晚的一期，不改变最早一期。
   加载完成后执行一次性对账（`_reconcileSubscriptionStartDates`）：存量不一致的资产在同一事务内对齐，并逐资产写 operationLog（type `update`、field `acquiredOn`）；已一致、尚未开始或没有周期时不产生写入。
 - **周期管理**：任意一期 active 周期均可删除（必须保留至少 1 期；同事务 void 其付款）；任意一期的付款金额均可按 `periodId` void-and-replace 更正；编辑周期时起止日期与金额在同一事务保存。
 - **界面层边界规则**（引擎不变，仍只强制「不重叠」）：编辑周期时，与相邻周期相连的一侧（前一期结束日 + 1 天 = 本期开始日，或本期结束日 + 1 天 = 后一期开始日）在界面上锁定；有空档的一侧只能在空档内调整（开始日期 ≥ 前一期结束日 + 1，结束日期 ≤ 后一期开始日 − 1）。由此最早一期的开始、最晚一期的结束总是可调，前后相连的中间周期两侧锁定（仅金额可改）。
 - **补录的界面约束**：补录按「未覆盖区间」限定作用域——两期之间的空档（作用域 = 该空档：前一期结束日 + 1 ~ 后一期开始日 − 1）与最早一期之前（上界 = 最早一期开始日 − 1）；日期选择器只能选作用域内且不晚于今天的日期。最新一期结束之后到现在的未覆盖时段不走补录而走续订（该期结束日可在今天之后）。
+- v3.2.0 补录默认日期使用闭区间 `[startDate, endDate]`。存在后一期时，开始日按所选周期从后一期开始日向前推算，短月钳制到月末，再受空档下界限制。结束日取后一期开始日的前一天与今天的较早值，不再从被钳制的开始日向前加周期，以避免月末和闰日出现额外空档。用户调整开始日后仍按所选周期重新推算结束日并限制在作用域内，手动编辑的结束日按现有规则保留。此修复不改写既有周期或当前计费计划。
 - **不变式**：**有效**（未 void）周期记录的 `paymentEventId` 必须指向未 void 的 `subscriptionPayment`。已 void 的周期记录不受此约束——删除周期会作废其付款，而该周期经编辑留下的 void 前身记录仍引用这笔付款（审计历史原样保留）。付款被替换时，所有引用它的周期记录（含已 void 的）一并重指到替换事件；删除周期时该有效周期记录被硬删除、付款置 void。
 
 ## 跨类型日期投影

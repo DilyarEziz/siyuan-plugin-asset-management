@@ -14,7 +14,7 @@
  *   - 产品卡 2.0 骨架（_renderProductCardShellHtml，三类渲染器共用）：头部只放身份
  *       （封面 + 名称 ≤2 行 + 标签）→ 摘要条 _renderMetricStripHtml（三格；在役 = 购买价格 /
  *       累计付费 / 余额 / 剩余次数 · 日均或单次成本 · 陪伴；退役 = 退役日期 / 服役时长 / 最终日均；
- *       种草 = 期望价 / 已种草 / 心动值）→ 分区 → 底部操作胶囊（退役卡含「重新启用」）
+ *       种草 = 期望价 / 已种草 / 心动值）→ 分区 → 底部操作胶囊（退役卡保留「编辑设置」）
  *   - 进度条 _renderProgressBarHtml：目标日均价（目标 / 当前）、保修（已过 / 总长）、订阅本期、预付使用
  *   - 每个数字只出现一次：开始日期 / 陪伴 / 价格 / 日均收进摘要条，基础区与成本区不再重复；
  *       成本仅在净成本 ≠ 购买价格时单列；买断的「永久·无到期」空态条改为「授权期限：永久买断」
@@ -25,11 +25,10 @@
  *       退役徽章统一「已退役」（_formalExpiryBadgeHtml retired 参数），不再给续订入口
  *   - 退役后的减法：买断不出「永久·无到期」、订阅不出「到期状态」行与时间轴「续订」入口、
  *       预付收起快捷操作且有效期不倒计时、实物不出目标日均价
- *   - 卡片内操作（闭包直绑）：[data-formal-reactivate] → _reactivateFromCard（scoped 确认 →
- *       setStatus(active) → 原位换新）；[data-retire-auto-renew] → _toggleRetiredAutoRenewFromCard
+ *   - 卡片内操作（闭包直绑）：[data-retire-auto-renew] → _toggleRetiredAutoRenewFromCard
  *   - 矩阵卡固定槽位（renderFormalAssetListCard matrix 分支）：封面行（封面 + 类型 chip）→ 名称 →
- *       标签行（徽章 + 标签，恒一行）→ 价格 → [弹性空白] → 可选操作行（margin-top:auto）→
- *       分隔线 → 日均线（贴底）；样式见 index.css 末尾 v3.1.0 块
+ *       标签行（徽章 + 标签，恒一行）→ 价格 → [弹性空白] → 其他操作行（margin-top:auto）→
+ *       分隔线 → 日均行（贴底，续订入口在右侧）；样式见 index.css 末尾矩阵块
  *   - 卡内图标清理：保修块去盾牌图标与重复副行；预付流水按钮 / 日均 / 目标前的 emoji 移除
  *   - 两列列表（.am-asset-list[data-cols="2"]，纯 CSS）：同行卡片拉伸等高，top 区吸收空白、
  *       分隔线 + 底部贴底，底部行统一最小高度——此前带续订按钮的卡比旁边的卡高约 11px
@@ -833,6 +832,7 @@ module.exports = class AssetManagementPlugin extends Plugin {
         // History (purchased/abandoned) stays cold until its sub-tab is first opened;
         // _warmWishlistEvents() hydrates this.wishlistEvents lazily from the sidecar.
         this.wishlistPoolTab = 'pool';
+        this.wishlistPoolSearch = '';
         this.wishlistEvents = [];
         this._wishlistEventsLoaded = false;
 this.dockElement = null;
@@ -1005,7 +1005,7 @@ this.dockElement = null;
         if (!container || typeof container.addEventListener !== 'function') return;
         if (container._amSearchBound) return;
         container._amSearchBound = true;
-        const isSearchInput = target => target && target.matches && target.matches('.am-search-box__input');
+        const isSearchInput = target => target && target.matches && target.matches('[data-home-search].am-search-box__input');
         container.addEventListener('compositionstart', event => {
             const input = event.target;
             if (isSearchInput(input)) input._amImeComposing = true;
@@ -1014,12 +1014,16 @@ this.dockElement = null;
             const input = event.target;
             if (!isSearchInput(input)) return;
             input._amImeComposing = false;
+            const clear = input.parentElement && input.parentElement.querySelector('[data-home-search-clear]');
+            if (clear) clear.hidden = !input.value;
             this._updateHomeSearch(input.value);
         });
         container.addEventListener('input', event => {
             const input = event.target;
             if (!isSearchInput(input)) return;
             if (input._amImeComposing || this._isImeComposing(event)) return;
+            const clear = input.parentElement && input.parentElement.querySelector('[data-home-search-clear]');
+            if (clear) clear.hidden = !input.value;
             this._updateHomeSearch(input.value);
         });
         container.addEventListener('keydown', event => {
@@ -1028,6 +1032,15 @@ this.dockElement = null;
             if (event.key !== 'Enter' || this._isImeComposing(event)) return;
             event.preventDefault();
             this._commitHomeSearch(input.value);
+        });
+        container.addEventListener('click', event => {
+            const clear = event.target;
+            if (!clear || !clear.matches || !clear.matches('[data-home-search-clear]')) return;
+            event.preventDefault();
+            const input = container.querySelector ? container.querySelector('[data-home-search]') : null;
+            if (input) input.value = '';
+            clear.hidden = true;
+            this._commitHomeSearch('');
         });
     }
 
@@ -4089,7 +4102,6 @@ async deleteFormalWorkflowRecord(id, mode, recordId) {
         container.innerHTML = this.renderMainPanel();
         this.bindAssetCoverFallbacks(container);
         this.bindModalTabEvents(dialogEl);
-        this.bindWishlistPoolEvents(container);
         // v1.7-P2：modal 重渲染同样重挂矩阵列数 observer（内部先 disconnect 旧实例）。
         this._setupMatrixResizeObserver();
         // v1.7.3：modal 重渲染同样重挂列表列数 observer（内部先 disconnect 旧实例）。
@@ -4714,18 +4726,28 @@ async deleteFormalWorkflowRecord(id, mode, recordId) {
         this._homeExpiryAnchor = null;
     }
 
-    /** 首页顶部条：仅保留标题、搜索和视图切换。 */
+    _renderSearchBoxHtml({ value, label, placeholder, clearKey }) {
+        const searchIcon = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>`;
+        const clearLabel = this._t('searchClear', '清除搜索');
+        const currentValue = String(value || '');
+        return `<div class="am-search-box">${searchIcon}<input type="text" class="am-search-box__input" data-${escapeHtml(clearKey)}-search aria-label="${escapeHtml(label)}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(currentValue)}"/><button type="button" class="am-search-box__clear" data-${escapeHtml(clearKey)}-search-clear aria-label="${escapeHtml(clearLabel)}"${currentValue ? '' : ' hidden'}>×</button></div>`;
+    }
+
+    /** 首页和种草中共用顶栏搜索位，视图切换只在首页显示。 */
     renderTopBar() {
         const isHome = this.activeTab === "home";
+        const isPool = this.activeTab === 'wishlistPool' && this.wishlistPoolTab === 'pool';
         const viewMode = this.settings.viewMode || "list";
         const listIcon = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="20" y2="12"/><line x1="7" y1="18" x2="20" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>`;
         const matrixIcon = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>`;
-        const searchIcon = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>`;
-        const toolsHtml = isHome ? `
-                    <div class="am-search-box">
-                        ${searchIcon}
-                        <input type="text" class="am-search-box__input" aria-label="${escapeHtml(this._t("searchPlaceholder", "搜索"))}" value="${escapeHtml(this.filter.search || "")}"/>
-                    </div>
+        const placeholder = this._t('searchPlaceholder', '搜索');
+        const searchHtml = isHome || isPool ? this._renderSearchBoxHtml({
+            value: isHome ? this.filter.search : this.wishlistPoolSearch,
+            label: isHome ? placeholder : this._t('wishlistSearchLabel', '搜索种草'),
+            placeholder,
+            clearKey: isHome ? 'home' : 'wishlist',
+        }) : '';
+        const viewToggle = isHome ? `
                     <button class="am-view-toggle" data-action="view-toggle" data-view="${viewMode}" title="${escapeHtml(this._t(viewMode === 'matrix' ? "viewModeList" : "viewModeMatrix", "切换"))}">
                         ${viewMode === 'matrix' ? listIcon : matrixIcon}
                     </button>` : "";
@@ -4735,7 +4757,7 @@ async deleteFormalWorkflowRecord(id, mode, recordId) {
         return `
             <div class="am-topbar">
                 <div class="am-topbar__title">${escapeHtml(title)}</div>
-                <div class="am-topbar__tools">${toolsHtml}</div>
+                <div class="am-topbar__tools">${searchHtml}${viewToggle}</div>
             </div>`;
     }
 
@@ -5153,58 +5175,69 @@ const bindDropdownEvents = () => {
             { key: 'purchased', label: this._t('wishlistPurchasedTab', '已购买') },
             { key: 'abandoned', label: this._t('wishlistAbandonedTab', '已拔草') },
         ];
-        // Phase 1 (decision 4): sub-tabs stay count-free for a calm header.
-        const subtabHtml = `<div class="am-wishlist-subtab">${tabs.map(tab => `<button type="button" class="am-wishlist-subtab__pill${subTab === tab.key ? ' am-wishlist-subtab__pill--active' : ''}" data-action="wishlist-subtab" data-subtab="${escapeHtml(tab.key)}">${escapeHtml(tab.label)}</button>`).join('')}</div>`;
+        const wishedAssets = subTab === 'pool' ? this._getFilteredWishlistPoolAssets() : null;
+        const counts = this._getWishlistPoolTabCounts();
+        const subtabHtml = `<div class="am-wishlist-subtab">${tabs.map(tab => {
+            const count = String(counts[tab.key]);
+            const active = subTab === tab.key;
+            return `<button type="button" class="am-wishlist-subtab__pill${active ? ' am-wishlist-subtab__pill--active' : ''}" data-action="wishlist-subtab" data-subtab="${escapeHtml(tab.key)}" aria-label="${escapeHtml(tab.label + ' ' + count)}" aria-pressed="${active}"><span class="am-wishlist-subtab__label">${escapeHtml(tab.label)}</span><span class="am-wishlist-subtab__count" data-wishlist-count="${escapeHtml(tab.key)}">${escapeHtml(count)}</span></button>`;
+        }).join('')}</div>`;
         return `
             <div class="am-wishpool-page am-wishlist-pool-page">
                 ${subtabHtml}
-                ${this._renderWishlistSubtabContent(subTab)}
+                ${this._renderWishlistSubtabContent(subTab, wishedAssets)}
             </div>`;
     }
 
     /** Render the active wishlist sub-tab body (wishing list / purchased / abandoned). */
-    _renderWishlistSubtabContent(subTab) {
+    _renderWishlistSubtabContent(subTab, wishedAssets) {
         if (subTab === 'purchased') return this._renderPurchasedHistory();
         if (subTab === 'abandoned') return this._renderAbandonedHistory();
-        // Wishing list: newest wishes first (createdAt descending).
+        if (!wishedAssets) wishedAssets = this._getFilteredWishlistPoolAssets();
+        return wishedAssets.length
+            ? `<div class="am-wishpool-page__list am-wishpool-page__list--pool">${wishedAssets.map(a => this._renderWishlistPoolAssetItem(a)).join('')}</div>`
+            : (String(this.wishlistPoolSearch || '').trim() && this.assets.some(a => a && a.status === 'wishlist')
+                ? `<div class="am-events-empty">${escapeHtml(this._t('wishlistSearchEmpty', '没有匹配的种草项目'))}</div>`
+                : `<div class="am-events-empty">${escapeHtml(this._t('wishlistEmpty', '还没有种草\n点 + 号添加'))}</div>`);
+    }
+
+    _getFilteredWishlistPoolAssets() {
         const query = String(this.wishlistPoolSearch || '').trim().toLocaleLowerCase();
-        const allWishedAssets = this.assets.filter(a => a && a.status === 'wishlist').slice()
-            .sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')));
-        const wishedAssets = allWishedAssets.filter(asset => !query
+        return this.assets.filter(asset => asset && asset.status === 'wishlist' && (!query
             || String(asset.name || '').toLocaleLowerCase().includes(query)
             || String((asset.wishlist && asset.wishlist.reason) || '').toLocaleLowerCase().includes(query)
             || String(asset.kind || '').toLocaleLowerCase().includes(query)
             || this._formalKindLabel(asset.kind).toLocaleLowerCase().includes(query)
-            || this._t('wishlistTargetGroup' + String((asset.wishlist && asset.wishlist.targetGroup) || '').replace(/^./, ch => ch.toUpperCase()), '').toLocaleLowerCase().includes(query));
-        const priceExtremes = Object.create(null);
-        allWishedAssets.forEach(asset => {
-            const amount = asset.wishlist && asset.wishlist.expectedAmountMinor;
-            if (!Number.isSafeInteger(amount)) return;
-            const currency = asset.currency || 'CNY';
-            const bucket = priceExtremes[currency] || (priceExtremes[currency] = { min: amount, max: amount });
-            bucket.min = Math.min(bucket.min, amount);
-            bucket.max = Math.max(bucket.max, amount);
-        });
-        const priceSummary = Object.keys(priceExtremes).sort().map(currency => {
-            const bucket = priceExtremes[currency];
-            return `<span>${escapeHtml(currency)}：${escapeHtml(this._t('wishlistPriceRange', '最低 {min} · 最高 {max}', {
-                min: formatAmountMinor(bucket.min, currency), max: formatAmountMinor(bucket.max, currency),
-            }))}</span>`;
-        }).join('');
-        const searchHtml = `<label class="am-wishlist-search"><span class="sr-only">${escapeHtml(this._t('wishlistSearchLabel', '搜索种草'))}</span><input type="search" data-wishlist-search placeholder="${escapeHtml(this._t('wishlistSearchPlaceholder', '搜索名称、理由或类型'))}" value="${escapeHtml(this.wishlistPoolSearch || '')}"></label>`;
-        const pricesHtml = priceSummary ? `<div class="am-wishlist-price-extremes">${priceSummary}</div>` : '';
-        const listHtml = wishedAssets.length
-            ? `<div class="am-wishpool-page__list">${wishedAssets.map(a => this._renderWishlistPoolAssetItem(a)).join('')}</div>`
-            : (allWishedAssets.length && query
-                ? `<div class="am-events-empty">${escapeHtml(this._t('wishlistSearchEmpty', '没有匹配的种草项目'))}</div>`
-                : `<div class="am-events-empty">${escapeHtml(this._t('wishlistEmpty', '还没有种草\n点 + 号添加'))}</div>`);
-        return `${searchHtml}${pricesHtml}${listHtml}`;
+            || this._t('wishlistTargetGroup' + String((asset.wishlist && asset.wishlist.targetGroup) || '').replace(/^./, ch => ch.toUpperCase()), '').toLocaleLowerCase().includes(query)))
+            .sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')));
+    }
+
+    _getWishlistPoolTabCounts() {
+        const historyReady = this._wishlistEventsLoaded === true;
+        return {
+            pool: (this.assets || []).filter(asset => asset && asset.status === 'wishlist').length,
+            purchased: historyReady ? this._getWishlistHistoryEvents('purchased').length : '—',
+            abandoned: historyReady ? this._getWishlistHistoryEvents('abandoned').length : '—',
+        };
+    }
+
+    _getWishlistHistoryEvents(eventType) {
+        const seenSources = Object.create(null);
+        return (this.wishlistEvents || []).filter(event => event && event.eventType === eventType).slice()
+            .sort((left, right) => String(right.occurredAt || '').localeCompare(String(left.occurredAt || '')))
+            .filter(event => {
+                // A source wishlist represents one product. If imported history contains
+                // repeated terminal events, keep the newest row so cards and counts agree.
+                const sourceId = String(event.sourceWishlistId || event.id || '');
+                if (seenSources[sourceId]) return false;
+                seenSources[sourceId] = true;
+                return true;
+            });
     }
 
     /** Purchased history (purchased events), newest conversion first. */
     _renderPurchasedHistory() {
-        const events = (this.wishlistEvents || []).filter(event => event && event.eventType === 'purchased').slice()
-            .sort((l, r) => String(r.occurredAt || '').localeCompare(String(l.occurredAt || '')));
+        const events = this._getWishlistHistoryEvents('purchased');
         if (!events.length) {
             return `<div class="am-events-empty">${escapeHtml(this._t('wishlistPurchasedEmpty', '还没有购买记录\n种草后购买会显示在这里'))}</div>`;
         }
@@ -5213,8 +5246,7 @@ const bindDropdownEvents = () => {
 
     /** Abandoned history (abandoned events), newest abandonment first. Read-only. */
     _renderAbandonedHistory() {
-        const events = (this.wishlistEvents || []).filter(event => event && event.eventType === 'abandoned').slice()
-            .sort((l, r) => String(r.occurredAt || '').localeCompare(String(l.occurredAt || '')));
+        const events = this._getWishlistHistoryEvents('abandoned');
         if (!events.length) {
             return `<div class="am-events-empty">${escapeHtml(this._t('wishlistAbandonedEmpty', '还没有拔草记录'))}</div>`;
         }
@@ -5245,7 +5277,7 @@ const bindDropdownEvents = () => {
         // v2.4.2：heartbeat 事件在购买后仍留存 sidecar——历史卡按 sourceWishlistId 派生计数，>0 显示小字「心动 N 次」。
         const heartbeatCount = deriveWishlistHeartbeat(Array.isArray(this.wishlistEvents) ? this.wishlistEvents : [], event.sourceWishlistId).count;
         const heartbeatHtml = heartbeatCount > 0 ? `<span class="am-wishlist-history__heartbeat">${escapeHtml(this._t('wishlistHeartbeatCount', '心动 {n} 次', { n: heartbeatCount }))}</span>` : '';
-        return `<article class="am-wishlist-card am-wishlist-card--history am-wishlist-card--purchased am-formal-card${deletedClass}" data-action="wishlist-open-purchased" data-target-asset-id="${escapeHtml(targetAssetId)}"><div class="am-wishlist-card__top"><div class="am-wishlist-card__cover">${coverHtml}</div><div class="am-wishlist-card__content"><div class="am-wishlist-card__title-row"><div class="am-wishlist-card__name">${escapeHtml(snapshot.name || '—')}</div><span class="am-wishlist-badge am-wishlist-badge--purchased">✅ ${escapeHtml(this._t('wishlistPurchasedBadge', '已购买'))}</span></div><div class="am-wishlist-card__price am-wishlist-history__price">${priceHtml}</div><div class="am-wishlist-history__meta"><span class="am-wishlist-group-chip">${escapeHtml(groupLabel)}</span>${heartbeatHtml}<span class="am-wishlist-history__time">${escapeHtml(this._t('wishlistConvertedAt', '转正于'))} ${escapeHtml(this._formatWishlistEventDateTime(event.occurredAt))}</span></div></div></div></article>`;
+             return `<article class="am-wishlist-card am-wishlist-card--history am-wishlist-card--purchased am-formal-card${deletedClass}" data-action="wishlist-open-purchased" data-target-asset-id="${escapeHtml(targetAssetId)}"><div class="am-wishlist-card__top"><div class="am-wishlist-card__cover">${coverHtml}</div><div class="am-wishlist-card__content"><div class="am-wishlist-card__title-row"><div class="am-wishlist-card__name">${escapeHtml(snapshot.name || '—')}</div><span class="am-wishlist-badge am-wishlist-badge--purchased">${escapeHtml(this._t('wishlistPurchasedBadge', '已购买'))}</span></div><div class="am-wishlist-card__price am-wishlist-history__price">${priceHtml}</div><div class="am-wishlist-history__meta"><span class="am-wishlist-group-chip">${escapeHtml(groupLabel)}</span>${heartbeatHtml}<span class="am-wishlist-history__time">${escapeHtml(this._t('wishlistConvertedAt', '转正于'))} ${escapeHtml(this._formatWishlistEventDateTime(event.occurredAt))}</span></div></div></div></article>`;
     }
 
     /**
@@ -5267,7 +5299,7 @@ const bindDropdownEvents = () => {
         // v2.4.2：heartbeat 事件在拔草后仍留存 sidecar——历史卡按 sourceWishlistId 派生计数，>0 显示小字「心动 N 次」。
         const heartbeatCount = deriveWishlistHeartbeat(Array.isArray(this.wishlistEvents) ? this.wishlistEvents : [], event.sourceWishlistId).count;
         const heartbeatHtml = heartbeatCount > 0 ? `<span class="am-wishlist-history__heartbeat">${escapeHtml(this._t('wishlistHeartbeatCount', '心动 {n} 次', { n: heartbeatCount }))}</span>` : '';
-        return `<article class="am-wishlist-card am-wishlist-card--history am-wishlist-card--abandoned am-formal-card"><div class="am-wishlist-card__top"><div class="am-wishlist-card__cover am-wishlist-card__cover--gray">${coverHtml}</div><div class="am-wishlist-card__content"><div class="am-wishlist-card__title-row"><div class="am-wishlist-card__name am-wishlist-card__name--muted">${escapeHtml(snapshot.name || '—')}</div><span class="am-wishlist-badge am-wishlist-badge--abandoned">🥀 ${escapeHtml(this._t('wishlistAbandonedBadge', '已拔草'))}</span><button type="button" class="am-wishpool__history-delete" data-wishlist-delete-id="${escapeHtml(event.id)}" aria-label="${escapeHtml(this._t('wishlistDeleteAbandoned', '永久删除'))}"><span>×</span></button></div><div class="am-wishlist-card__price am-wishlist-card__price--muted">${escapeHtml(this._t('wishlistExpectedPrice', '期望价'))}：${expectedMinor == null ? '—' : formatAmountMinor(expectedMinor, currency)}</div>${reasonHtml}<div class="am-wishlist-history__meta">${heartbeatHtml}<span class="am-wishlist-history__time">${escapeHtml(this._t('wishlistAbandonedAt', '拔草于'))} ${escapeHtml(this._formatWishlistEventDateTime(event.occurredAt))}</span></div></div></div></article>`;
+             return `<article class="am-wishlist-card am-wishlist-card--history am-wishlist-card--abandoned am-formal-card"><div class="am-wishlist-card__top"><div class="am-wishlist-card__cover am-wishlist-card__cover--gray">${coverHtml}</div><div class="am-wishlist-card__content"><div class="am-wishlist-card__title-row"><div class="am-wishlist-card__name am-wishlist-card__name--muted">${escapeHtml(snapshot.name || '—')}</div><span class="am-wishlist-badge am-wishlist-badge--abandoned">${escapeHtml(this._t('wishlistAbandonedBadge', '已拔草'))}</span><button type="button" class="am-wishpool__history-delete" data-wishlist-delete-id="${escapeHtml(event.id)}" aria-label="${escapeHtml(this._t('wishlistDeleteAbandoned', '永久删除'))}"><span>×</span></button></div><div class="am-wishlist-card__price am-wishlist-card__price--muted">${escapeHtml(this._t('wishlistExpectedPrice', '期望价'))}：${expectedMinor == null ? '—' : formatAmountMinor(expectedMinor, currency)}</div>${reasonHtml}<div class="am-wishlist-history__meta">${heartbeatHtml}<span class="am-wishlist-history__time">${escapeHtml(this._t('wishlistAbandonedAt', '拔草于'))} ${escapeHtml(this._formatWishlistEventDateTime(event.occurredAt))}</span></div></div></div></article>`;
     }
 
     /** Localized target-group chip label for wishlist history cards. */
@@ -5349,7 +5381,7 @@ const bindDropdownEvents = () => {
             const heartbeatDesc = describeWishlistHeartbeat(heartbeatCount, a.wishlist.heartbeatTarget);
             const heartbeatHasTarget = Number.isSafeInteger(a.wishlist.heartbeatTarget) && a.wishlist.heartbeatTarget >= 1;
             const heartbeatCountText = heartbeatHasTarget ? `${heartbeatCount}/${a.wishlist.heartbeatTarget}` : `${heartbeatCount}`;
-            const heartbeatPillHtml = `<button type="button" class="am-card-renew am-wish-heartbeat-pill${heartbeatDesc.reached ? ' is-ready' : ''}" data-wishlist-heartbeat-id="${escapeHtml(a.id)}">${heartbeatDesc.emoji} ${escapeHtml(this._t('wishlistHeartbeatAction', '心动'))} ${heartbeatCountText}</button>`;
+             const heartbeatPillHtml = `<button type="button" class="am-card-renew am-wish-heartbeat-pill${heartbeatDesc.reached ? ' is-ready' : ''}" data-wishlist-heartbeat-id="${escapeHtml(a.id)}">${escapeHtml(this._t('wishlistHeartbeatAction', '心动'))} ${heartbeatCountText}</button>`;
             const readyBadgeHtml = heartbeatDesc.reached ? `<span class="am-wish-ready-badge">${escapeHtml(this._t('wishlistHeartbeatReadyBadge', '可以买了'))}</span>` : '';
             const buyReadyClass = heartbeatDesc.reached ? ' is-ready' : '';
             // v2.4.2 hotfix 修订 3：价格曲线作为 .am-asset-item__meta 的最后一个子元素，
@@ -5403,7 +5435,7 @@ const bindDropdownEvents = () => {
         // 去掉原 am-dashboard-money 多行 CNY 结构。
         const currencyBuckets = Object.values(report.amounts.netByCurrency || {});
         const totalAmountHtml = `<div class="am-dashboard-summary__line"><small>${escapeHtml(this._t('dashboardTotalAmount', '总金额'))}</small>${currencyBuckets.length
-            ? `<strong>${currencyBuckets.map(item => formatAmountMinor(Number(item.netAmountMinor) || 0, item.currency)).join(' · ')}</strong><i>${currencyBuckets.map(item => Number(item.assetCount) || 0).join(' · ')}</i>`
+            ? `<strong>${currencyBuckets.map(item => this._formatSignedMinor(Number(item.netAmountMinor) || 0, item.currency)).join(' · ')}</strong><i>${currencyBuckets.map(item => Number(item.assetCount) || 0).join(' · ')}</i>`
             : `<strong>${formatAmountMinor(0, 'CNY')}</strong><i>0</i>`}</div>`;
         // v2.6.2 资产概览 · 退役回收：同款单行，金额后补资产计数；无任何退役转让则整块不渲染。
         const saleBuckets = Object.values(report.amounts.retiredSaleByCurrency || {});
@@ -5477,7 +5509,7 @@ const bindDropdownEvents = () => {
         }).join('')}</div>` : '';
         const dimensionHtml = dimensionTabs.length ? `<section class="am-dashboard__surface am-dashboard-dimension"><div class="am-dashboard-analysis__head"><h3>${escapeHtml(this._t('dashboardDimensionTitle', '维度分析'))}</h3>${dimensionTabsHtml}</div><p>${escapeHtml(this._t('dashboardDimensionMeta', '按品牌 / 购买渠道聚合购入金额（折合 ¥）'))}</p><div class="am-dashboard-bars">${dimensionRowsHtml}</div></section>` : '';
         // 产品价格排行：沿用按币种分组、净成本降序；点击改 data-action="card" 复用资产产品卡。
-        const rankings = Object.entries(report.rankings.byCurrency || {}).length ? `<div class="am-dashboard-ranking">${Object.entries(report.rankings.byCurrency).map(([currency, items]) => `<div><h4>${escapeHtml(currency)}</h4>${items.slice(0, 5).map((item, index) => `<button type="button" class="am-dashboard-asset-row" data-action="card" data-id="${escapeHtml(item.assetId)}"><i>${index + 1}</i><span>${escapeHtml(item.name)}</span><strong>${formatAmountMinor(item.netAmountMinor, currency)}${this._cnyApproxHtml(item.netAmountMinor, currency)}</strong></button>`).join('')}</div>`).join('')}</div>` : this._renderFormalDashboardEmpty();
+        const rankings = Object.entries(report.rankings.byCurrency || {}).length ? `<div class="am-dashboard-ranking">${Object.entries(report.rankings.byCurrency).map(([currency, items]) => `<div><h4>${escapeHtml(currency)}</h4>${items.slice(0, 5).map((item, index) => `<button type="button" class="am-dashboard-asset-row" data-action="card" data-id="${escapeHtml(item.assetId)}"><i>${index + 1}</i><span>${escapeHtml(item.name)}</span><strong>${this._formatSignedMinor(item.netAmountMinor, currency)}${this._cnyApproxHtml(item.netAmountMinor, currency)}</strong></button>`).join('')}</div>`).join('')}</div>` : this._renderFormalDashboardEmpty();
         return `<div class="am-dashboard">
             <section class="am-dashboard__surface am-dashboard-summary"><h3>${escapeHtml(this._t('dashboardSummaryTitle', '资产概览'))}</h3><span class="am-dashboard__asof">${escapeHtml(this._t('dashboardAsOfToday', '截至今天'))}</span><div class="am-dashboard-summary__grid"><div><small>${escapeHtml(this._t('dashboardTotal', '资产总数'))}</small><strong>${total}</strong></div><div><small>${escapeHtml(this._t('statusActive', '在役'))}</small><strong>${activeCount}</strong></div><div><small>${escapeHtml(this._t('statusRetired', '退役'))}</small><strong>${retiredCount}</strong></div></div>${totalAmountHtml}${retiredRecoveredHtml}</section>
              ${expiringHtml}
@@ -6528,27 +6560,65 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         };
     }
 
+    _bindWishlistSearchEvents(container) {
+        if (!container || typeof container.addEventListener !== 'function') return;
+        if (container._amWishlistSearchBound) return;
+        container._amWishlistSearchBound = true;
+        const isSearchInput = target => target && target.matches && target.matches('[data-wishlist-search].am-search-box__input');
+        const refresh = value => {
+            this.wishlistPoolSearch = value || '';
+            // 只刷新种草正文，保留顶栏输入焦点、选区和输入法状态。
+            const html = this.renderWishlistPoolPage();
+            for (const root of new Set([container, this.dockElement, this._modalContainer])) {
+                if (!root) continue;
+                const input = root.querySelector('[data-wishlist-search]');
+                if (!input) continue;
+                if (input.value !== this.wishlistPoolSearch) input.value = this.wishlistPoolSearch;
+                const clear = root.querySelector('[data-wishlist-search-clear]');
+                if (clear) clear.hidden = !this.wishlistPoolSearch;
+                const page = root.querySelector('[data-page="wishlistPool"]');
+                if (!page) continue;
+                page.innerHTML = html;
+                this.bindAssetCoverFallbacks(page);
+                this.bindWishlistPoolEvents(root);
+            }
+        };
+        container.addEventListener('compositionstart', event => {
+            const input = event.target;
+            if (isSearchInput(input)) input._amImeComposing = true;
+        });
+        container.addEventListener('compositionend', event => {
+            const input = event.target;
+            if (!isSearchInput(input)) return;
+            input._amImeComposing = false;
+            refresh(input.value);
+        });
+        container.addEventListener('input', event => {
+            const input = event.target;
+            if (!isSearchInput(input)) return;
+            if (input._amImeComposing || this._isImeComposing(event)) return;
+            refresh(input.value);
+        });
+        container.addEventListener('keydown', event => {
+            const input = event.target;
+            if (!isSearchInput(input)) return;
+            if (event.key !== 'Enter' || this._isImeComposing(event)) return;
+            event.preventDefault();
+            refresh(input.value);
+        });
+        container.addEventListener('click', event => {
+            const clear = event.target;
+            if (!clear || !clear.matches || !clear.matches('[data-wishlist-search-clear]')) return;
+            event.preventDefault();
+            refresh('');
+            container.querySelector('[data-wishlist-search]')?.focus();
+        });
+    }
+
     /** Wishlist terminal actions use local closures, never dock delegation. */
     bindWishlistPoolEvents(container) {
         if (!container || typeof container.querySelectorAll !== 'function') return;
-        const searchInput = typeof container.querySelector === 'function'
-            ? container.querySelector('[data-wishlist-search]')
-            : null;
-        if (searchInput) {
-            searchInput.oninput = () => {
-                this.wishlistPoolSearch = searchInput.value || '';
-                this.refreshMainContent();
-                const root = this.dockElement || container;
-                const nextInput = root.querySelector ? root.querySelector('[data-wishlist-search]') : null;
-                if (nextInput && typeof nextInput.focus === 'function') {
-                    nextInput.focus();
-                    try {
-                        const end = nextInput.value.length;
-                        nextInput.setSelectionRange(end, end);
-                    } catch (error) { /* selection is unavailable in some WebViews */ }
-                }
-            };
-        }
+        this._bindWishlistSearchEvents(container);
         container.querySelectorAll('[data-wishlist-buy-id]').forEach(button => {
             button.onclick = event => {
                 event.preventDefault();
@@ -9757,7 +9827,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const undoHtml = count > 0
             ? `<div class="am-wish-heartbeat-footer"><button type="button" class="am-card-renew am-card-renew--ghost am-wish-heartbeat-undo" data-wishlist-heartbeat-undo>${escapeHtml(this._t('wishlistHeartbeatUndo', '撤销最近一次心动'))}</button></div>`
             : '';
-        return `<section class="am-product-section am-wish-heartbeat-section${desc.reached ? ' is-ready' : ''}" data-wishlist-heartbeat-section>${title}<div class="am-wish-heartbeat-body"><span class="am-wish-heartbeat-emoji" aria-hidden="true">${desc.emoji}</span><div class="am-wish-heartbeat-info"><div class="am-wish-heartbeat-stage">${stageLabel}${countHtml}</div>${progressHtml}</div><button type="button" class="am-wish-heartbeat-btn" data-wishlist-heartbeat-record aria-label="${escapeHtml(this._t('wishlistHeartbeatAria', '记录一次心动'))}">${escapeHtml(this._t('wishlistHeartbeatAction', '心动'))}</button></div>${heartbeatLogHtml}${undoHtml}</section>`;
+        return `<section class="am-product-section am-wish-heartbeat-section${desc.reached ? ' is-ready' : ''}" data-wishlist-heartbeat-section>${title}<div class="am-wish-heartbeat-body"><div class="am-wish-heartbeat-info"><div class="am-wish-heartbeat-stage">${stageLabel}${countHtml}</div>${progressHtml}</div><button type="button" class="am-wish-heartbeat-btn" data-wishlist-heartbeat-record aria-label="${escapeHtml(this._t('wishlistHeartbeatAria', '记录一次心动'))}">${escapeHtml(this._t('wishlistHeartbeatAction', '心动'))}</button></div>${heartbeatLogHtml}${undoHtml}</section>`;
     }
 
     /**
@@ -10001,12 +10071,17 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         return minor < 0 ? '-' + formatAmountMinor(Math.abs(minor), currency) : formatAmountMinor(minor, currency);
     }
 
-    /** 退役现金盈亏 = 现金流入 - 现金流出；收入为正，支出为负。 */
+    /** 退役现金盈亏 = 现金流入 - 现金流出；金额使用显式正负号。 */
     _formalCashProfitMinor(vm) {
         const cash = vm && vm.projection && vm.projection.financials && vm.projection.financials.cashTotals;
         if (!cash || !Number.isSafeInteger(cash.netAmountMinor)) return null;
         const profit = -cash.netAmountMinor;
         return Number.isSafeInteger(profit) ? profit : null;
+    }
+
+    _formatSignedProfitMinor(minor, currency) {
+        if (!Number.isSafeInteger(minor)) return '—';
+        return (minor > 0 ? '+' : '') + this._formatSignedMinor(minor, currency);
     }
 
     /** v3.1.0：提示行（纯文字不带图标）。hint：{ text, tone: 'warning' | 'info' }；不传或无文字返回空串。 */
@@ -10185,44 +10260,6 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         return `<section class="am-product-section am-product-section--retired" data-retire-section><div class="am-product-section__title">${escapeHtml(this._t('productSectionRetired', '退役'))}</div>${this._renderRetireHintHtml(hint)}${rowsHtml}</section>`;
     }
 
-    /** v3.1.0：底部「重新启用」胶囊——仅退役资产渲染（与首页卡片 ••• 菜单同一域事务，见 _reactivateFromCard）。 */
-    _renderReactivatePillHtml(isRetired) {
-        return isRetired
-            ? `<button type="button" class="am-fpc-pill" data-formal-reactivate>${escapeHtml(this._t('menuReactivate', '重新启用'))}</button>`
-            : '';
-    }
-
-    /**
-     * v3.1.0：产品卡「退役」区块的「重新启用」——scoped 确认后 setStatus(active)，与首页卡片
-     * ••• 菜单「重新启用」同一域事务（写 restored lifecycle + statusChangedOn = 今天）。成功后
-     * 列表刷新、详情卡原位换新（不闪一下）。守卫：仅退役资产； wishlist / 在役直接 no-op。
-     */
-    _reactivateFromCard(id, host) {
-        const asset = (this.assets || []).find(item => item && item.id === id);
-        if (!asset || asset.status !== ASSET_STATUS.RETIRED) return;
-        const resolvedHost = host || this._productCardHost || this.dockElement || this._modalContainer || this._pluginOverlayRoot || document.body;
-        this._openScopedConfirm(resolvedHost, {
-            title: this._t('menuReactivate', '重新启用'),
-            text: this._t('reactivateConfirmText', '恢复后资产回到在役分组，日均与陪伴天数继续按今天计算；这次的退役记录会保留在生命周期里。'),
-            confirmLabel: this._t('menuReactivate', '重新启用'),
-            centerActions: true,
-            confirmTone: 'primary',
-            onConfirm: async () => {
-                try {
-                    // 提交前留住详情卡（保存末尾 renderDock 会清掉 dock 宿主里的卡），完成后原位换新。
-                    this._captureProductCardForRefresh(asset.id, resolvedHost);
-                    await this.setStatus(asset.id, 'active');
-                    this._runGuardedUiEffects({ renderDock: true, refreshModal: true });
-                    this.showToast('✓ ' + this._t('reactivateDoneToast', '已恢复在役'));
-                    await this._reopenProductCardKeepingScroll(asset.id, resolvedHost);
-                } catch (error) {
-                    console.warn('[AssetManagement] reactivate from card failed:', { assetId: String(asset.id || ''), detail: String((error && error.message) || error || '') });
-                    this.showToast('⚠️ ' + this._t('statusChangeSaveFailed', 'Failed to save status change'));
-                }
-            },
-        });
-    }
-
     /**
      * v3.1.0：退役订阅卡上切换「自动续费」记录（点击「仍开启 / 已关闭」）——走既有
      * toggleSubscriptionAutoRenew（只改 details.autoRenew + lifecycle + 操作日志，不动账期与付款），
@@ -10314,7 +10351,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
                 : null;
             const retireNote = retireEvent && retireEvent.details ? String(retireEvent.details.note || '').trim() : '';
             retireSectionHtml = this._renderRetireSectionHtml(
-                row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), currency))
+                row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedProfitMinor(this._formalCashProfitMinor(vm), currency))
                 + (saleFinancial ? row(this._t('physicalSaleFieldPrice', '转让价格'), fmt(saleFinancial.amountMinor)) : '')
                 + (retireNote
                     ? row(this._t('retireNoteLabel', '退役备注'),
@@ -10387,7 +10424,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             + `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>`
             + wishlistJourneyHtml + retireSectionHtml + costSectionHtml + heartbeatSectionHtml + priceSectionHtml
             + costGoalHtml + expirySectionHtml + maintSectionHtml + notesSectionHtml;
-        const actionsHtml = wishlistPriceBtn + maintenancePill + this._renderReactivatePillHtml(isRetired)
+        const actionsHtml = wishlistPriceBtn + maintenancePill
             + `<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button>`;
         return this._renderProductCardShellHtml(asset, status, badgeKey, coverContent, tagsHtml, bodyHtml, actionsHtml);
     }
@@ -10613,13 +10650,13 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const wishlistJourneyHtml = this._renderWishlistJourneySectionHtml(asset);
         const priceSectionHtml = isWish ? this._renderWishlistPriceSectionHtml(asset) : '';
         const retiredCashHtml = isRetired
-            ? `<section class="am-product-section am-product-section--retired"><div class="am-product-section__title">${escapeHtml(this._t('productSectionRetired', '退役'))}</div>${row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), currency))}</section>`
+             ? `<section class="am-product-section am-product-section--retired"><div class="am-product-section__title">${escapeHtml(this._t('productSectionRetired', '退役'))}</div>${row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedProfitMinor(this._formalCashProfitMinor(vm), currency))}</section>`
             : '';
         const wishlistPriceBtn = isWish ? `<button type="button" class="am-fpc-pill" data-wishlist-update-price>${escapeHtml(this._t('wishlistUpdatePrice', '更新价格'))}</button>` : '';
         const bodyHtml = stripHtml
             + `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>`
             + wishlistJourneyHtml + retiredCashHtml + heartbeatSectionHtml + priceSectionHtml + expirySectionHtml + historySection + notesSectionHtml;
-        const actionsHtml = wishlistPriceBtn + this._renderReactivatePillHtml(isRetired)
+        const actionsHtml = wishlistPriceBtn
             + `<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button>`;
         return this._renderProductCardShellHtml(asset, status, badgeKey, coverContent, tagsHtml, bodyHtml, actionsHtml);
     }
@@ -10762,7 +10799,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             const quickButtons = isRetired ? '' : (isAmount
                 ? `<button type="button" class="am-fpc-pill" data-prepaid-quick="charge">${escapeHtml(this._t('prepaidCharge', '充值'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="consume">${escapeHtml(this._t('prepaidConsume', '消费'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="refund">${escapeHtml(this._t('prepaidRefund', '退款'))}</button>`
                 : `<button type="button" class="am-fpc-pill" data-prepaid-quick="countConsume">${escapeHtml(this._t('prepaidConsume', '消费'))}</button><button type="button" class="am-fpc-pill" data-prepaid-quick="countAdjust">${escapeHtml(this._t('prepaidAdjust', '校正'))}</button>`);
-            prepaidSectionHtml = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionPrepaid', '预付权益'))}</div>${isRetired ? row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), asset.currency || 'CNY')) : ''}${usageHtml}${this._renderRetireHintHtml(retireHint)}${timelineHtml}${quickButtons ? `<div class="am-fpc-actions am-prepaid-quick">${quickButtons}</div>` : ''}</section>`;
+            prepaidSectionHtml = `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionPrepaid', '预付权益'))}</div>${isRetired ? row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedProfitMinor(this._formalCashProfitMinor(vm), asset.currency || 'CNY')) : ''}${usageHtml}${this._renderRetireHintHtml(retireHint)}${timelineHtml}${quickButtons ? `<div class="am-fpc-actions am-prepaid-quick">${quickButtons}</div>` : ''}</section>`;
         }
         const ledgerPill = isWish ? '' : `<button type="button" class="am-fpc-pill" data-formal-prepaid>${escapeHtml(this._t('menuPrepaidTx', '预付流水'))}</button>`;
         const coverContent = this.renderAssetCoverContent(asset, '📦', 'am-product-card__cover-image', 'am-product-card__cover-fallback');
@@ -10776,7 +10813,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
         const bodyHtml = stripHtml
             + `<section class="am-product-section"><div class="am-product-section__title">${escapeHtml(this._t('productSectionBase', '基础'))}</div>${baseRows}</section>`
             + wishlistJourneyHtml + heartbeatSectionHtml + priceSectionHtml + prepaidSectionHtml + notesSectionHtml;
-        const actionsHtml = wishlistPriceBtn + ledgerPill + this._renderReactivatePillHtml(isRetired)
+        const actionsHtml = wishlistPriceBtn + ledgerPill
             + `<button type="button" class="am-fpc-pill" data-formal-edit>${escapeHtml(this._t('productEditBtn', '编辑设置'))}</button>`;
         return this._renderProductCardShellHtml(asset, status, badgeKey, coverContent, tagsHtml, bodyHtml, actionsHtml);
     }
@@ -11662,7 +11699,7 @@ fields.push([this._t('maintenanceTitle', '维保'), String(maintenanceCount)]);
             : '';
         // v2.4.1 阶段3：wishlist 期望价可为 null（清空路径），formatAmountMinor 拒收 null → '—' 兜底。
         const retiredCashProfitRow = asset.status === 'retired'
-            ? row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedMinor(this._formalCashProfitMinor(vm), asset.currency))
+            ? row(this._t('retireCashProfit', '现金盈亏'), this._formatSignedProfitMinor(this._formalCashProfitMinor(vm), asset.currency))
             : '';
         const financeRows = asset.status === 'wishlist'
             ? row(this._t('wishlistExpectedPrice', '期望价'), asset.wishlist.expectedAmountMinor == null ? '—' : formatAmountMinor(asset.wishlist.expectedAmountMinor, asset.currency))
@@ -11812,9 +11849,7 @@ const subscriptionAutoRenewChecked = asset.kind === FORMAL_ASSET_KIND.VIRTUAL_SU
         workflow('[data-formal-sale]', () => this.openPhysicalSaleSheet(asset.id));
         workflow('[data-formal-prepaid-adjust]', () => this.openPrepaidAdjustSheet(asset.id));
         workflow('[data-formal-prepaid-outflow]', () => this.openPrepaidOutflowSheet(asset.id));
-        // v3.1.0：退役区块——「重新启用」与自动续费记录开关（闭包直绑，不走委托；仅退役卡才渲染这些节点）。
-        const reactivateButton = node.querySelector('[data-formal-reactivate]');
-        if (reactivateButton) reactivateButton.onclick = () => this._reactivateFromCard(asset.id, host);
+        // v3.1.0：退役区块——自动续费记录开关（闭包直绑，不走委托；仅退役订阅卡才渲染）。
         const retireAutoRenewButton = node.querySelector('[data-retire-auto-renew]');
         if (retireAutoRenewButton) retireAutoRenewButton.onclick = () => this._toggleRetiredAutoRenewFromCard(asset, host);
         // v2.7.0：备注内笔记链接（[标题](siyuan://blocks/<id>)）点击直达对应笔记；
@@ -13593,6 +13628,7 @@ closeProductCard() {
         if (!container) return;
         this.bindActionDelegate(container, { skipActions: ["tab", "tab-add"] });
         this._bindHomeSearchEvents(container);
+        this.bindWishlistPoolEvents(container);
         container.onchange = (e) => {
             const t = e.target;
             if (!t || !t.matches || !t.matches('[data-action="set-asset-type"], [data-action="set-filter-status"], [data-action="set-sort"]')) return;
@@ -14076,12 +14112,14 @@ closeProductCard() {
         } else {
             // v2.1：有目标日均价时左侧日均成本仍要显示（与右下目标进度并存，不再替换）
             const perDay = escapeHtml(this._t('daysUnit', '天'));
-            const dailyValue = data.dailyMinor == null ? '—' : escapeHtml(formatAmountMinor(data.dailyMinor, asset.currency) + '/' + perDay);
+            const dailyValue = data.dailyMinor == null ? '—' : escapeHtml(this._formatSignedMinor(data.dailyMinor, asset.currency) + '/' + perDay);
             bottomLeftHtml = statRow('formalDailyCost', '日均', dailyValue);
         }
-        // 需求5：底部右侧按 kind 定制——实物目标日均（与左日均并存，不再替换）、订阅续订入口；其余空白。
+        // 需求5：底部右侧按 kind 定制——列表仍为实物目标日均 / 订阅续订入口；
+        // 矩阵订阅续订入口移至日均行右侧，实物目标日均与其他非续订操作留在上方操作行。
         // R2 项1：预付到期倒计时分支已移除——标题行到期徽章（含预付）已覆盖该信息，右下角不再冗余显示。
-        let bottomRightHtml = '';
+        let renewHtml = '';
+        let otherActionHtml = '';
         if (kind === FORMAL_ASSET_KIND.PHYSICAL && data.costGoal) {
             const cg = data.costGoal;
             const cgCls = cg.achieved ? 'am-card-costgoal--achieved' : 'am-card-costgoal--pending';
@@ -14089,16 +14127,16 @@ closeProductCard() {
                 ? this._t('costGoalCompactAchieved', '目标 {amount} · 已达标').replace('{amount}', formatAmountMinor(cg.targetDailyAmountMinor, asset.currency))
                 : this._t('costGoalCompactRemaining', '目标 {amount} · 还需 {n} 天').replace('{amount}', formatAmountMinor(cg.targetDailyAmountMinor, asset.currency)).replace('{n}', String(cg.daysToTarget));
             // v3.1.0：目标日均前的靶心图标移除——颜色（主题色 / 达标绿）已足够表达状态。
-            bottomRightHtml = `<div class="am-asset-item__daily am-asset-item__bottom-right am-card-costgoal ${cgCls}"><span class="am-asset-item__daily-text">${escapeHtml(cgText)}</span></div>`;
+            otherActionHtml = `<div class="am-asset-item__daily am-asset-item__bottom-right am-card-costgoal ${cgCls}"><span class="am-asset-item__daily-text">${escapeHtml(cgText)}</span></div>`;
         } else if (data.showRenew) {
             // 需求3（D4/D5）按钮分流：
             //   - pendingConfirmation（开自动续费到期未确认）→ 主「确认续订」(card-renew→openRenewSheet 预填 endDate+1) + 次「不再续订」(card-no-renew→关自动续费转 expired)
             //   - expired（未开自动续费过期）→ 「再次订阅」(--muted 弱化，v2.6.7 实验：与「日均」label 同为次要色，不抢视觉)
             if (data.subState === 'pendingConfirmation') {
-                bottomRightHtml = `<button type="button" class="am-card-renew" data-action="card-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionConfirmRenewal', '确认续订'))}</button>`
-                    + `<button type="button" class="am-card-renew am-card-renew--ghost" data-action="card-no-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionStopRenewal', '不再续订'))}</button>`;
+                renewHtml = `<button type="button" class="am-card-renew" data-action="card-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionConfirmRenewal', '确认续订'))}</button>`;
+                otherActionHtml = `<button type="button" class="am-card-renew am-card-renew--ghost" data-action="card-no-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionStopRenewal', '不再续订'))}</button>`;
             } else {
-                bottomRightHtml = `<button type="button" class="am-card-renew am-card-renew--muted" data-action="card-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionResubscribe', '再次订阅'))}</button>`;
+                renewHtml = `<button type="button" class="am-card-renew am-card-renew--muted" data-action="card-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionResubscribe', '再次订阅'))}</button>`;
             }
         } else if (!isRetired && kind === FORMAL_ASSET_KIND.VIRTUAL_SUBSCRIPTION
             && data.subState !== 'pendingConfirmation' && data.subState !== 'expired' && !data.renewedAhead) {
@@ -14108,7 +14146,7 @@ closeProductCard() {
             // 已提前续订（renewedAhead，下期已订）不再渲染，避免重复续订入口。
             const renewDaysLeft = data.expiryOn ? daysUntil(data.expiryOn, todayISO()) : null;
             if (renewDaysLeft != null && Number.isFinite(renewDaysLeft) && renewDaysLeft >= 0 && renewDaysLeft <= 30) {
-                bottomRightHtml = `<button type="button" class="am-card-renew am-card-renew--accent" data-action="card-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionRenew', '续订'))}</button>`;
+                renewHtml = `<button type="button" class="am-card-renew am-card-renew--accent" data-action="card-renew" data-id="${escapeHtml(asset.id)}">${escapeHtml(this._t('subscriptionRenew', '续订'))}</button>`;
             }
         }
         // 需求5：类型 chip 移入标题行（紧跟状态点，即原「已过期」徽章位）；标签留在 meta 行右对齐，无标签不渲染空容器。
@@ -14121,8 +14159,8 @@ closeProductCard() {
         // 两者还会互相挤压。现改为固定槽位：
         //   封面行（封面 + 类型 chip；••• 在右上角）
         //   → 名称（单行省略）→ 标签行（到期徽章 + 标签，恒一行，放不下的标签在右缘淡出）
-        //   → 价格 → [弹性空白] → 可选操作行（目标日均 / 续订，贴在分隔线之上）→ 分隔线 → 日均线（贴底）。
-        // 卡片为纵向 flex，可选操作行 margin-top:auto 吸收同行最高卡多出的高度，空白只留在一个地方。
+        //   → 价格 → [弹性空白] → 可选操作行（目标日均 / 不再续订）→ 分隔线 → 日均 + 续订（贴底）。
+        // 卡片为纵向 flex，上方操作行 margin-top:auto 吸收同行最高卡多出的高度，空白只留在一个地方。
         // 列表视图结构不变：封面在左，名称 / subline（类型 chip + 徽章）/ meta（价格 + 标签）在右。
         const typechipHtml = `<span class="am-card-typechip am-card-typechip--${escapeHtml(data.group)}">${escapeHtml(data.groupLabel)}</span>`;
         const tagsHtml = data.tagsHtml ? `<div class="am-asset-item__tags">${data.tagsHtml}</div>` : '';
@@ -14140,9 +14178,9 @@ closeProductCard() {
                 + `<div class="am-asset-item__meta"><div class="am-asset-item__price">${data.value}${data.cnyApproxHtml}</div></div>`
                 + `</div>`
                 + `</div>`
-                + `<div class="am-asset-item__actions">${bottomRightHtml}</div>`
+                + `<div class="am-asset-item__actions">${otherActionHtml}</div>`
                 + `<div class="am-asset-item__divider"></div>`
-                + `<div class="am-asset-item__bottom">${bottomLeftHtml}</div>`
+                + `<div class="am-asset-item__bottom">${bottomLeftHtml}${renewHtml}</div>`
                 + `</div>`;
         }
         const sublineHtml = `<div class="am-asset-item__subline">${typechipHtml}${data.badgeHtml}</div>`;
@@ -14156,7 +14194,7 @@ closeProductCard() {
             + `</div>`
             + `</div>`
             + `<div class="am-asset-item__divider"></div>`
-            + `<div class="am-asset-item__bottom">${bottomLeftHtml}${bottomRightHtml}</div>`
+            + `<div class="am-asset-item__bottom">${bottomLeftHtml}${renewHtml}${otherActionHtml}</div>`
             + `</div>`;
     }
 
@@ -15305,7 +15343,8 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
         // formal-v2 review contract (lockedKind === true) continues to assert, but
         // the form UI itself always renders the kind switch pills for owned edits.
         const initialKind = kind; const host = this.dockElement || this._modalContainer || document.body;
-        const draft = {}; const kindDrafts = {};
+        const draft = { includeInAssetTotal: !existing || existing.includeInAssetTotal !== false };
+        const kindDrafts = {};
         // Persist edit intent outside the rendered input node. Form sections
         // can be rebuilt while the sheet is open, so a DOM-only marker loses a
         // user's explicit price edit and can misclassify a cleared value.
@@ -15411,9 +15450,9 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
             const costDateLabel = currentKind === 'virtualSubscription' ? this._t('formFieldStartDate', '开始日期') : (currentKind.indexOf('prepaid') === 0 ? this._t('formFieldAcquiredOn', '开通日期') : this._t('formFieldPurchaseDate', '购买日期'));
             const costDateField = 'acquiredOn';
             const typePillsHtml = (currentKind === 'virtualSubscription' || currentKind === 'virtualPerpetual')
-                ? `<div class="am-type-pill-row" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualSubscription" aria-pressed="${currentKind === 'virtualSubscription'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeSubscription', '订阅'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualPerpetual" aria-pressed="${currentKind === 'virtualPerpetual'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypePerpetual', '买断'))}</button></div><div class="am-form-hint">${escapeHtml(this._t('formVirtualHint', '虚拟资产包含订阅服务与买断软件，可在下方切换。'))}</div>`
+                ? `<div class="am-type-pill-row am-form-segmented" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualSubscription" aria-pressed="${currentKind === 'virtualSubscription'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeSubscription', '订阅'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualPerpetual" aria-pressed="${currentKind === 'virtualPerpetual'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypePerpetual', '买断'))}</button></div><div class="am-form-hint">${escapeHtml(this._t('formVirtualHint', '虚拟资产包含订阅服务与买断软件，可在下方切换。'))}</div>`
                 : (currentKind === 'prepaidAmount' || currentKind === 'prepaidCount')
-                    ? `<div class="am-type-pill-row" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidAmount" aria-pressed="${currentKind === 'prepaidAmount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeAmount', '金额储值'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidCount" aria-pressed="${currentKind === 'prepaidCount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeCount', '次数权益'))}</button></div><div class="am-form-hint" hidden>${escapeHtml(this._t('formPrepaidHint', '预付权益包含储值卡与次卡，可在下方切换。'))}</div>`
+                    ? `<div class="am-type-pill-row am-form-segmented" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidAmount" aria-pressed="${currentKind === 'prepaidAmount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeAmount', '金额储值'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidCount" aria-pressed="${currentKind === 'prepaidCount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeCount', '次数权益'))}</button></div><div class="am-form-hint" hidden>${escapeHtml(this._t('formPrepaidHint', '预付权益包含储值卡与次卡，可在下方切换。'))}</div>`
                     : '';
             const warrantyEnables = !!details.warrantyEndsOn;
             // Stage 5 (需求6): edit-form live warranty hint badge (UI-only, never submitted).
@@ -15468,10 +15507,11 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                  ? `<div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldCurrencyPrefix', '价格'))}</span><span class="am-fpc1-row__value am-virtual-price-cell">${this._renderGlassSelectCell('currency', asset.currency || 'CNY', this._glassCurrencyOptions(asset.currency || 'CNY'), { disabled: !!(existing || wishCurrencyLocked) })}<input class="am-form-row__amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(draft.amount != null ? String(draft.amount) : (asset.amountMajor != null ? String(asset.amountMajor) : (physicalEditPriceMajor != null ? physicalEditPriceMajor : '')))}"></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldPurchaseDate', '购买日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="acquiredOn" data-am-shortcuts="today"><input type="hidden" name="acquiredOn" value="${escapeHtml(asset.acquiredOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.acquiredOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div>`
                 : '';
             const physicalRetired = (asset.status || 'active') === 'retired';
+            const assetTotalRecordHtml = () => `<div class="am-form-row am-form-card__head am-form-row--between am-asset-total-record" data-asset-total-record><span class="am-form-row__label">${escapeHtml(this._t('formAssetTotalRecord', '总资产记录'))}</span><span class="am-asset-total-record__options"><label class="am-asset-total-record__option"><input type="radio" name="includeInAssetTotal" value="true" ${draft.includeInAssetTotal !== false ? 'checked' : ''}><span>${escapeHtml(this._t('formAssetTotalInclude', '计入'))}</span></label><label class="am-asset-total-record__option"><input type="radio" name="includeInAssetTotal" value="false" ${draft.includeInAssetTotal === false ? 'checked' : ''}><span>${escapeHtml(this._t('formAssetTotalExclude', '不计入'))}</span></label></span></div>`;
             const cgByPriceRows = `<div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalCostGoalDaily', '目标日均成本'))}</span><input class="am-fpc1-row__value" type="number" name="costGoalDaily" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(cgDailyMajorStr)}"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalCostGoalEndsOn', '目标截止日'))}</span><div class="am-fpc1-row__value am-cg-readonly" data-cg-date-preview style="opacity:.72;text-align:right;font-variant-numeric:tabular-nums;border-bottom:1px dashed var(--b3-border-color);">${escapeHtml(cgDatePreviewText)}</div></div>`;
             const cgByDateRows = `<div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalCostGoalDaily', '目标日均成本'))}</span><div class="am-fpc1-row__value am-cg-readonly" data-cg-daily-preview style="opacity:.72;text-align:right;font-variant-numeric:tabular-nums;border-bottom:1px dashed var(--b3-border-color);">${escapeHtml(cgDailyPreviewText)}</div></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalCostGoalEndsOn', '目标截止日'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="costGoalEndsOn" data-am-shortcuts="today"><input type="hidden" name="costGoalEndsOn" value="${escapeHtml(cgEndsOnStr)}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(cgEndsOnStr || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div>`;
             const physicalKindBodyHtml = currentKind === 'physical'
-                ? `<div class="am-form-card"><div class="am-form-row am-form-row--toggle am-form-card__head"><span class="am-form-row__label">${escapeHtml(this._t('formFieldWarranty', '保修服务'))}</span><label class="am-form-toggle"><input type="checkbox" name="warrantyEnabled" data-toggle="warranty" ${warrantyEnables ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-form-card__expand" data-warranty-expand ${warrantyEnables ? '' : 'hidden'}><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalWarrantyEndsOn', '保修截止日'))}</span><div class="am-fpc1-row__value am-warranty-datepicker" data-warranty-datepicker><input type="hidden" name="warrantyEndsOn" value="${escapeHtml(details.warrantyEndsOn || '')}"><button type="button" class="am-warranty-datepicker__trigger" data-warranty-date-trigger>${escapeHtml(details.warrantyEndsOn || this._t('datePickerPlaceholder', '选择日期'))}</button>${warrantyHintHtml}</div></div></div></div><div class="am-form-card"><div class="am-form-row am-form-card__head am-form-row--between"><span class="am-form-row__label">${escapeHtml(this._t('formFieldStatus', '物品状态'))}</span><span class="am-status-pill-row" data-status-row><button type="button" class="am-type-pill" data-status-pill="active" aria-pressed="${!physicalRetired}">${escapeHtml(this._t('formFieldStatusActive', '在役'))}</button><button type="button" class="am-type-pill" data-status-pill="retired" aria-pressed="${physicalRetired}">${escapeHtml(this._t('formFieldStatusRetired', '退役'))}</button></span></div>${physicalRetired ? `<div class="am-form-card__expand"><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldRetiredDate', '退役日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="retiredDate" data-am-shortcuts="today"><input type="hidden" name="retiredDate" value="${escapeHtml(asset.retiredDate || asset.statusChangedOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml((asset.retiredDate || asset.statusChangedOn || '') || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('physicalSaleFieldPrice', '转让价格'))}</span><input class="am-fpc1-row__value" type="number" name="salePrice" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(draft.salePrice != null ? draft.salePrice : (physicalEditSalePriceMajor != null ? physicalEditSalePriceMajor : (asset.salePrice || '')))}"></div></div>` : ''}</div><div class="am-form-card"><div class="am-form-row am-form-row--toggle am-form-card__head"><span class="am-form-row__label">${escapeHtml(this._t('formFieldTargetDaily', '目标日均价'))}</span><label class="am-form-toggle"><input type="checkbox" name="costGoalEnabled" data-toggle="costGoal" ${targetDailyEnables ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-form-card__expand" data-costgoal-expand ${targetDailyEnables ? '' : 'hidden'}><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('costGoalModeLabel', '计算方式'))}</span><span class="am-status-pill-row" data-cg-mode-row><button type="button" class="am-type-pill" data-cg-mode="byPrice" aria-pressed="${costGoalMode === 'byPrice'}">${escapeHtml(this._t('costGoalModeByPrice', '用价格算日期'))}</button><button type="button" class="am-type-pill" data-cg-mode="byDate" aria-pressed="${costGoalMode === 'byDate'}">${escapeHtml(this._t('costGoalModeByDate', '用日期算价格'))}</button></span></div><div data-cg-rows="byPrice"${costGoalMode === 'byPrice' ? '' : ' hidden'}>${cgByPriceRows}</div><div data-cg-rows="byDate"${costGoalMode === 'byDate' ? '' : ' hidden'}>${cgByDateRows}</div><div class="am-form-hint am-cg-hint" data-cg-hint ${cgDateInvalid ? '' : 'hidden'} style="color:#e6a23c;">${cgDateInvalid ? escapeHtml(this._t('costGoalDateInvalid', '截止日期需晚于购买日期')) : ''}</div></div></div>`
+                ? `<div class="am-form-card"><div class="am-form-row am-form-row--toggle am-form-card__head"><span class="am-form-row__label">${escapeHtml(this._t('formFieldWarranty', '保修服务'))}</span><label class="am-form-toggle"><input type="checkbox" name="warrantyEnabled" data-toggle="warranty" ${warrantyEnables ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-form-card__expand" data-warranty-expand ${warrantyEnables ? '' : 'hidden'}><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalWarrantyEndsOn', '保修截止日'))}</span><div class="am-fpc1-row__value am-warranty-datepicker" data-warranty-datepicker><input type="hidden" name="warrantyEndsOn" value="${escapeHtml(details.warrantyEndsOn || '')}"><button type="button" class="am-warranty-datepicker__trigger" data-warranty-date-trigger>${escapeHtml(details.warrantyEndsOn || this._t('datePickerPlaceholder', '选择日期'))}</button>${warrantyHintHtml}</div></div></div></div><div class="am-form-card"><div class="am-form-row am-form-card__head am-form-row--between"><span class="am-form-row__label">${escapeHtml(this._t('formFieldStatus', '物品状态'))}</span><span class="am-status-pill-row am-form-segmented" data-status-row><button type="button" class="am-type-pill" data-status-pill="active" aria-pressed="${!physicalRetired}">${escapeHtml(this._t('formFieldStatusActive', '在役'))}</button><button type="button" class="am-type-pill" data-status-pill="retired" aria-pressed="${physicalRetired}">${escapeHtml(this._t('formFieldStatusRetired', '退役'))}</button></span></div>${physicalRetired ? `<div class="am-form-card__expand"><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldRetiredDate', '退役日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="retiredDate" data-am-shortcuts="today"><input type="hidden" name="retiredDate" value="${escapeHtml(asset.retiredDate || asset.statusChangedOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml((asset.retiredDate || asset.statusChangedOn || '') || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('physicalSaleFieldPrice', '转让价格'))}</span><input class="am-fpc1-row__value" type="number" name="salePrice" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(draft.salePrice != null ? draft.salePrice : (physicalEditSalePriceMajor != null ? physicalEditSalePriceMajor : (asset.salePrice || '')))}"></div></div>` : ''}</div><div class="am-form-card"><div class="am-form-row am-form-row--toggle am-form-card__head"><span class="am-form-row__label">${escapeHtml(this._t('formFieldTargetDaily', '目标日均价'))}</span><label class="am-form-toggle"><input type="checkbox" name="costGoalEnabled" data-toggle="costGoal" ${targetDailyEnables ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-form-card__expand" data-costgoal-expand ${targetDailyEnables ? '' : 'hidden'}><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('costGoalModeLabel', '计算方式'))}</span><span class="am-status-pill-row" data-cg-mode-row><button type="button" class="am-type-pill" data-cg-mode="byPrice" aria-pressed="${costGoalMode === 'byPrice'}">${escapeHtml(this._t('costGoalModeByPrice', '用价格算日期'))}</button><button type="button" class="am-type-pill" data-cg-mode="byDate" aria-pressed="${costGoalMode === 'byDate'}">${escapeHtml(this._t('costGoalModeByDate', '用日期算价格'))}</button></span></div><div data-cg-rows="byPrice"${costGoalMode === 'byPrice' ? '' : ' hidden'}>${cgByPriceRows}</div><div data-cg-rows="byDate"${costGoalMode === 'byDate' ? '' : ' hidden'}>${cgByDateRows}</div><div class="am-form-hint am-cg-hint" data-cg-hint ${cgDateInvalid ? '' : 'hidden'} style="color:#e6a23c;">${cgDateInvalid ? escapeHtml(this._t('costGoalDateInvalid', '截止日期需晚于购买日期')) : ''}</div></div></div>`
                 : '';
             const physicalSectionHtml = currentKind === 'physical'
                 ? `<section class="am-form-section"><div class="am-form-section__title">${escapeHtml(this._t('formTypeSection', '类型专属'))}</div> ${warrantyEnables ? `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formFieldWarranty', '保修服务'))}</span><label class="am-form-toggle"><input type="checkbox" name="warrantyEnabled" checked><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('formalWarrantyEndsOn', '保修截止日'))}</span><div class="am-form-row__field"><span class="am-datepicker-cell" data-am-datepicker="warrantyEndsOn" data-am-shortcuts="today"><input type="hidden" name="warrantyEndsOn" value="${escapeHtml(details.warrantyEndsOn || '')}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(details.warrantyEndsOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div>` : `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formFieldWarranty', '保修服务'))}</span><label class="am-form-toggle"><input type="checkbox" name="warrantyEnabled"><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`} ${targetDailyEnables ? `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formFieldTargetDaily', '目标日均价'))}</span><label class="am-form-toggle"><input type="checkbox" name="costGoalEnabled" checked><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('formalCostGoalDaily', '目标日均成本'))}</span><div class="am-form-row__field"><input type="number" name="costGoalDaily" min="0" step="0.01" value="${escapeHtml(minorToMajorString(details.costGoal.targetDailyAmountMinor, asset.currency || 'CNY'))}"></div></div><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('formalCostGoalEndsOn', '目标截止日'))}</span><div class="am-form-row__field"><span class="am-datepicker-cell" data-am-datepicker="costGoalEndsOn" data-am-shortcuts="today"><input type="hidden" name="costGoalEndsOn" value="${escapeHtml(details.costGoal.targetEndsOn || '')}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(details.costGoal.targetEndsOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div>` : `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formFieldTargetDaily', '目标日均价'))}</span><label class="am-form-toggle"><input type="checkbox" name="costGoalEnabled"><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`} </section>`
@@ -15534,11 +15574,11 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
             // optionsSectionHtml 只拼在未知 kind 兜底分支上，虚拟/预付路径不经过 options。
             // pill 仅编辑已购资产渲染（新建/ wishlist 不出），退役日期仅退役态展开。
             const ownedEditable = !!(existing && (existing.status || 'active') !== 'wishlist');
-            const ownedStatusCardHtml = () => `<div class="am-form-card"><div class="am-form-row am-form-card__head am-form-row--between"><span class="am-form-row__label">${escapeHtml(this._t('formFieldStatus', '物品状态'))}</span><span class="am-status-pill-row" data-status-row><button type="button" class="am-type-pill" data-status-pill="active" aria-pressed="${(asset.status || 'active') !== 'retired'}">${escapeHtml(this._t('formFieldStatusActive', '在役'))}</button><button type="button" class="am-type-pill" data-status-pill="retired" aria-pressed="${(asset.status || 'active') === 'retired'}">${escapeHtml(this._t('formFieldStatusRetired', '退役'))}</button></span></div>${(asset.status || 'active') === 'retired' ? `<div class="am-form-card__expand"><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldRetiredDate', '退役日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="retiredDate" data-am-shortcuts="today"><input type="hidden" name="retiredDate" value="${escapeHtml(asset.statusChangedOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.statusChangedOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div>` : ''}</div>`;
+            const ownedStatusCardHtml = () => `<div class="am-form-card"><div class="am-form-row am-form-card__head am-form-row--between"><span class="am-form-row__label">${escapeHtml(this._t('formFieldStatus', '物品状态'))}</span><span class="am-status-pill-row am-form-segmented" data-status-row><button type="button" class="am-type-pill" data-status-pill="active" aria-pressed="${(asset.status || 'active') !== 'retired'}">${escapeHtml(this._t('formFieldStatusActive', '在役'))}</button><button type="button" class="am-type-pill" data-status-pill="retired" aria-pressed="${(asset.status || 'active') === 'retired'}">${escapeHtml(this._t('formFieldStatusRetired', '退役'))}</button></span></div>${assetTotalRecordHtml()}${(asset.status || 'active') === 'retired' ? `<div class="am-form-card__expand"><div class="am-form-card__divider"></div><div class="am-fpc1-row am-form-card__row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldRetiredDate', '退役日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="retiredDate" data-am-shortcuts="today"><input type="hidden" name="retiredDate" value="${escapeHtml(asset.statusChangedOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.statusChangedOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div>` : ''}</div>`;
             const virtualPerpetualOptionsHtml = (currentKind === 'virtualPerpetual' && ownedEditable) ? ownedStatusCardHtml() : '';
             const prepaidOptionsHtml = ((currentKind === 'prepaidAmount' || currentKind === 'prepaidCount') && ownedEditable) ? ownedStatusCardHtml() : '';
             const prepaidKindBodyHtml = isPrepaidKind
-                ? `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('prepaidKindTitle', '权益类型'))}</span><span class="am-type-pill-row am-type-pill-row--inline" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidAmount" aria-pressed="${currentKind === 'prepaidAmount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeAmount', '金额储值'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidCount" aria-pressed="${currentKind === 'prepaidCount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeCount', '次数权益'))}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldCost', '购买成本'))}</span><span class="am-fpc1-row__value am-virtual-price-cell">${this._renderGlassSelectCell('currency', prepaidCurrency, this._glassCurrencyOptions(prepaidCurrency), { disabled: !!(existing || wishCurrencyLocked) })}<input class="am-form-row__amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(prepaidCostMajor)}"></span></div></div></div>`
+                ? `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('prepaidKindTitle', '权益类型'))}</span><span class="am-type-pill-row am-type-pill-row--inline am-form-segmented" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidAmount" aria-pressed="${currentKind === 'prepaidAmount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeAmount', '金额储值'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="prepaidCount" aria-pressed="${currentKind === 'prepaidCount'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeCount', '次数权益'))}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldCost', '购买成本'))}</span><span class="am-fpc1-row__value am-virtual-price-cell">${this._renderGlassSelectCell('currency', prepaidCurrency, this._glassCurrencyOptions(prepaidCurrency), { disabled: !!(existing || wishCurrencyLocked) })}<input class="am-form-row__amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(prepaidCostMajor)}"></span></div></div></div>`
                 + (isAmount
                     ? `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldInitialAmount', '初始金额'))}</span><span class="am-fpc1-row__value">${existing ? `<input class="am-fpc1-row__value" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(prepaidInitialAmountMajor)}" readonly data-prepaid-initial-amount>` : `<input class="am-fpc1-row__value" name="initialAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(prepaidInitialAmountMajor)}" data-prepaid-initial-amount>`}</span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldRemainingAmount', '剩余金额'))}</span><span class="am-fpc1-row__value">${existing ? `<input class="am-fpc1-row__value" name="targetRemainingAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(prepaidRemainingAmountMajor)}" data-original-remaining-minor="${projectedBalanceMinor}">` : `<input class="am-fpc1-row__value" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(prepaidRemainingAmountMajor)}" readonly data-prepaid-remaining-amount>`}</span></div></div></div>`
                     : `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldInitialCount', '初始次数'))}</span><span class="am-fpc1-row__value">${existing ? `<input class="am-fpc1-row__value" type="number" min="0" step="1" value="${escapeHtml(String(prepaidInitialCountValue))}" readonly>` : `<input class="am-fpc1-row__value" name="openingCount" type="number" min="0" step="1" placeholder="0" value="${escapeHtml(String(prepaidInitialCountValue))}" data-prepaid-initial-count>`}</span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldRemainingCount', '剩余次数'))}</span><span class="am-fpc1-row__value">${existing ? `<input class="am-fpc1-row__value" name="targetRemainingCount" type="number" min="0" step="1" value="${escapeHtml(String(prepaidRemainingCountValue))}">` : `<input class="am-fpc1-row__value" name="initialRemainingCount" type="number" min="0" step="1" placeholder="0" value="${escapeHtml(String(prepaidRemainingCountValue))}" data-prepaid-remaining-count>`}</span></div></div></div>`)
@@ -15600,19 +15640,19 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                 ? `<p class="am-form-card__hint">${escapeHtml(this._t('subscriptionEditSummaryHint', '该订阅共 {n} 期记录：开始日期对应最早一期，到期日对应最新一期；逐期补录或修改请在产品卡的「订阅历程」中进行。').replace('{n}', String(virtualPeriodCount)))}</p>`
                 : '';
             const virtualKindBodyHtml = isVirtualKind
-                ? `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(virtualPriceLabel)}</span><span class="am-fpc1-row__value am-virtual-price-cell">${this._renderGlassSelectCell('currency', asset.currency || 'CNY', this._glassCurrencyOptions(asset.currency || 'CNY'), { disabled: !!(existing || wishCurrencyLocked) })}<input class="am-form-row__amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(virtualPriceValue)}"></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('productDetailType', '类型'))}</span><span class="am-type-pill-row am-type-pill-row--inline" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualSubscription" aria-pressed="${currentKind === 'virtualSubscription'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeSubscription', '订阅'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualPerpetual" aria-pressed="${currentKind === 'virtualPerpetual'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypePerpetual', '买断'))}</button></span></div></div></div>`
+                ? `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(virtualPriceLabel)}</span><span class="am-fpc1-row__value am-virtual-price-cell">${this._renderGlassSelectCell('currency', asset.currency || 'CNY', this._glassCurrencyOptions(asset.currency || 'CNY'), { disabled: !!(existing || wishCurrencyLocked) })}<input class="am-form-row__amount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(virtualPriceValue)}"></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('productDetailType', '类型'))}</span><span class="am-type-pill-row am-type-pill-row--inline am-form-segmented" data-type-pill-row><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualSubscription" aria-pressed="${currentKind === 'virtualSubscription'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypeSubscription', '订阅'))}</button><button type="button" class="am-type-pill${switchKindDisabledClass}" data-switch-kind="virtualPerpetual" aria-pressed="${currentKind === 'virtualPerpetual'}"${switchKindLockedTitle}${switchKindDisabledAttr}>${escapeHtml(this._t('formTypePerpetual', '买断'))}</button></span></div></div></div>`
                 + (isSubKind
                     ? `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldStartDate', '开始日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="acquiredOn" data-am-shortcuts="today"><input type="hidden" name="acquiredOn" value="${escapeHtml(asset.acquiredOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.acquiredOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formalBillingCycle', '账单周期'))}${this._requiredDotHtml()}</span><span class="am-fpc1-row__value am-virtual-inline-select">${this._renderGlassSelectCell('formalPlanCycle', virtualCycle, this._glassCycleOptions())}</span></div><div class="am-fpc1-divider"></div><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('productDetailExpiryDate', '到期日'))}</span>${virtualExpiryFieldHtml}</div></div>${virtualPeriodsHintHtml}</div>`
                     : `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldPurchaseDate', '购买日期'))}</span><span class="am-fpc1-row__value am-fpc1-row__value--date am-datepicker-cell" data-am-datepicker="acquiredOn" data-am-shortcuts="today"><input type="hidden" name="acquiredOn" value="${escapeHtml(asset.acquiredOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.acquiredOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div></div>`)
                 + (isSubKind
-                    ? `<div class="am-form-card"><div class="am-form-row am-form-row--toggle am-form-card__head"><span class="am-form-row__label">${escapeHtml(this._t('formFieldAutoRenew', '自动续费'))}</span><label class="am-form-toggle"><input type="checkbox" name="autoRenew" ${virtualAutoRenew ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div></div><div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldAccount', '账号'))}</span><input class="am-fpc1-row__value" type="text" name="accountLabel" value="${escapeHtml(virtualAccountLabel)}"></div></div></div>`
+                     ? `<div class="am-form-card"><div class="am-form-row am-form-row--toggle am-form-card__head"><span class="am-form-row__label">${escapeHtml(this._t('formFieldAutoRenew', '自动续费'))}</span><label class="am-form-toggle"><input type="checkbox" name="autoRenew" ${virtualAutoRenew ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div></div><div class="am-form-card">${assetTotalRecordHtml()}</div><div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldAccount', '账号'))}</span><input class="am-fpc1-row__value" type="text" name="accountLabel" value="${escapeHtml(virtualAccountLabel)}"></div></div></div>`
                     : `<div class="am-form-card"><div class="am-fpc1-rows"><div class="am-fpc1-row"><span class="am-fpc1-row__label">${escapeHtml(this._t('formFieldAccount', '账号'))}</span><input class="am-fpc1-row__value" type="text" name="licenseAccountLabel" value="${escapeHtml(virtualLicenseAccount)}"></div></div></div>${virtualPerpetualOptionsHtml}`)
                 : '';
             const typeSectionHtml = physicalSectionHtml + virtualSubSectionHtml + virtualPerpSectionHtml + prepaidSectionHtml;
             const physicalBasicCostHtml = currentKind === 'physical' ? `<div class="am-physical-basic-line"><label>${escapeHtml(this._t('formFieldCurrencyPrefix', '购买价格'))}</label><div class="am-currency-row"><select class="am-form-row__currency" name="currency"><option value="CNY">¥</option><option value="USD">$</option><option value="EUR">€</option><option value="GBP">£</option></select><span class="am-currency-row__symbol">${currencySymbol(asset.currency || 'CNY')}</span><input class="am-physical-line-input am-form-row__amount" name="amount" type="number" min="0" step="0.01" value="${escapeHtml(asset.amountMajor != null ? String(asset.amountMajor) : '')}"${existing ? ' readonly' : ''}></div></div><div class="am-physical-basic-date"><label>${escapeHtml(this._t('formFieldPurchaseDate', '购买日期'))}</label><span class="am-datepicker-cell" data-am-datepicker="acquiredOn" data-am-shortcuts="today"><input type="hidden" name="acquiredOn" value="${escapeHtml(asset.acquiredOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml(asset.acquiredOn || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div>` : '';
             const categorySectionHtml = `<section class="am-form-section"><div class="am-form-section__title">${escapeHtml(this._t('fieldCategory', '分类'))}</div><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('fieldCategory', '分类'))}</span><div class="am-form-row__field"><select name="categoryId">${categoryOptions}</select></div></div></section>`;
             const physicalOptionsHtml = currentKind === 'physical'
-                ? `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formFieldStatus', '物品状态'))}</span><span class="am-status-pill-row" data-status-row><button type="button" class="am-type-pill" data-status-pill="active" aria-pressed="${(asset.status || 'active') !== 'retired'}">${escapeHtml(this._t('formFieldStatusActive', '在役'))}</button><button type="button" class="am-type-pill" data-status-pill="retired" aria-pressed="${(asset.status || 'active') === 'retired'}">${escapeHtml(this._t('formFieldStatusRetired', '退役'))}</button></span></div> ${(asset.status || 'active') === 'retired' ? `<div class="am-form-expansion" data-retired-expansion><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('formFieldRetiredDate', '退役日期'))}</span><div class="am-form-row__field"><span class="am-datepicker-cell" data-am-datepicker="retiredDate" data-am-shortcuts="today"><input type="hidden" name="retiredDate" value="${escapeHtml(asset.retiredDate || asset.statusChangedOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml((asset.retiredDate || asset.statusChangedOn || '') || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('physicalSaleFieldPrice', '转让价格'))}</span><div class="am-form-row__field"><input type="number" name="salePrice" min="0" step="0.01" value="${escapeHtml(draft.salePrice != null ? draft.salePrice : (physicalEditSalePriceMajor != null ? physicalEditSalePriceMajor : (asset.salePrice || '')))}"></div></div></div>` : ''}`
+                ? `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formFieldStatus', '物品状态'))}</span><span class="am-status-pill-row am-form-segmented" data-status-row><button type="button" class="am-type-pill" data-status-pill="active" aria-pressed="${(asset.status || 'active') !== 'retired'}">${escapeHtml(this._t('formFieldStatusActive', '在役'))}</button><button type="button" class="am-type-pill" data-status-pill="retired" aria-pressed="${(asset.status || 'active') === 'retired'}">${escapeHtml(this._t('formFieldStatusRetired', '退役'))}</button></span></div> ${(asset.status || 'active') === 'retired' ? `<div class="am-form-expansion" data-retired-expansion><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('formFieldRetiredDate', '退役日期'))}</span><div class="am-form-row__field"><span class="am-datepicker-cell" data-am-datepicker="retiredDate" data-am-shortcuts="today"><input type="hidden" name="retiredDate" value="${escapeHtml(asset.retiredDate || asset.statusChangedOn || todayISO())}"><button type="button" class="am-datepicker-trigger" data-am-date-trigger>${escapeHtml((asset.retiredDate || asset.statusChangedOn || '') || this._t('datePickerPlaceholder', '选择日期'))}</button></span></div></div><div class="am-form-row"><span class="am-form-row__label">${escapeHtml(this._t('physicalSaleFieldPrice', '转让价格'))}</span><div class="am-form-row__field"><input type="number" name="salePrice" min="0" step="0.01" value="${escapeHtml(draft.salePrice != null ? draft.salePrice : (physicalEditSalePriceMajor != null ? physicalEditSalePriceMajor : (asset.salePrice || '')))}"></div></div></div>` : ''}`
                 : '';
             const virtualSubOptionsHtml = currentKind === 'virtualSubscription'
                 ? `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formFieldAutoRenew', '自动续费'))}</span><label class="am-form-toggle"><input type="checkbox" name="autoRenew" ${details.autoRenew ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`
@@ -15633,13 +15673,6 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                 const tagPickerOptionsHtml = this._getAssetTagCatalog().length === 0 ? `<div class="am-tag-popover__empty">${escapeHtml(this._t('formTagPickerEmpty', '暂无可选标签'))}</div>` : this._getAssetTagCatalog().map(tag => { const active = selectedTagIds.indexOf(tag.id) >= 0; const swatch = tag.color ? `<span class="am-tag-popover__option-color" style="background:${escapeHtml(tag.color)}"></span>` : ''; return `<button type="button" class="am-tag-popover__option" data-tag-pick="${escapeHtml(tag.id)}" aria-pressed="${active}">${swatch}<span>${escapeHtml(tag.label)}</span></button>`; }).join('');
                 mask.innerHTML = `<div class="am-edit-sheet am-form-shell${familyClass}"><div class="am-edit-sheet__grabber"></div><header class="am-edit-sheet__header am-form-shell__header"><button type="button" class="am-edit-sheet__close" data-close aria-label="${escapeHtml(this._t('btnClose', '关闭'))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2 class="am-edit-sheet__title">${escapeHtml(existing ? this._t("formEditTitle", "编辑资产") : (currentKind === 'physical' ? this._t("formAddTitle", "添加资产") : (currentKind.indexOf('prepaid') === 0 ? this._t('formAddPrepaid', '添加资产预付权益') : this._formalKindLabel(currentKind))))}</h2><span class="am-form-shell__header-spacer"></span></header><form id="${formAssetId}" data-form data-selected-tag-ids="${escapeHtml(selectedTagIds.join(','))}" data-selected-brand-id="${escapeHtml(selectedBrandId)}" data-selected-channel-id="${escapeHtml(selectedChannelId)}"><section class="am-form-basic-card am-form-basic-card--name-only"><button type="button" class="am-form-basic-card__cover" data-formal-cover-toggle><span class="am-form-basic-card__cover-image" data-formal-cover-target>${coverPreview}</span><span class="am-form-basic-card__cover-edit">+</span></button><div class="am-form-basic-card__fields"><div class="am-form-basic-card__name"><div class="am-form-basic-card__name-label">${escapeHtml(this._t(currentKind === 'physical' ? 'formNameLabel' : 'formNamePlaceholder', currentKind === 'physical' ? '资产名称' : '名称'))}${this._requiredDotHtml()}</div><div class="am-name-field"><input type="text" class="am-name-field__input" name="name" required value="${escapeHtml(asset.name || '')}" placeholder="${escapeHtml(this._t(currentKind === 'physical' ? 'formNameLabel' : 'formNamePlaceholder', currentKind === 'physical' ? '资产名称' : '名称'))}"></div></div></div><div data-cover-picker-slot></div>${physicalCard1Rows}</section><div data-kind-body>${kindBodyHtml}</div><section class="am-form-section am-formal-tags"><div class="am-form-section__title">${escapeHtml(this._t('formFieldTag', '标签'))}</div><div class="am-tag-popover" data-tag-popover><div class="am-tag-popover__row"><span class="am-tag-popover__label">${escapeHtml(this._t('formFieldTag', '标签'))}</span><button type="button" class="am-tag-popover__trigger" data-tag-popover-trigger><span data-tag-popover-summary>${escapeHtml(tagSummary)}</span><span class="am-tag-popover__trigger-chevron">▼</span></button></div><div class="am-tag-popover__panel" data-tag-popover-panel hidden><div class="am-tag-popover__title">${escapeHtml(this._t('formTagPickerTitle', '选择标签'))}</div><div class="am-tag-popover__options"> ${tagPickerOptionsHtml} </div><div class="am-tag-popover__new"><input type="text" class="am-tag-popover__new-input" data-tag-new maxlength="20" placeholder="${escapeHtml(this._t('formTagNewPlaceholder', '新建标签，回车添加'))}"><button type="button" class="am-tag-popover__new-add" data-tag-new-add aria-label="${escapeHtml(this._t('formTagNewAdd', '+ 新建'))}">+</button></div><button type="button" class="am-tag-popover__close" data-tag-popover-close>${escapeHtml(this._t('formTagPickerClose', '关闭'))}</button></div></div></section>${dimensionSectionHtml}<section class="am-form-section am-form-notes-section"><div class="am-form-section__title">${escapeHtml(this._t('formFieldNotes', '备注'))}</div><div class="am-form-textarea"><textarea class="am-form-textarea__field" name="notes" placeholder="${escapeHtml(this._t('formFieldNotes', '备注'))}">${escapeHtml(asset.notes || '')}</textarea></div></section></form><footer class="am-form-shell__footer"><button type="submit" form="${formAssetId}" class="am-form-shell__save" data-save>${escapeHtml(this._t('btnSave', '保存'))}<span class="am-form-shell__save-spinner"></span></button></footer></div>`;
                 const pendingTags = new Map();
-                const includeTotalForm = mask.querySelector('form');
-                if (!opts.wishlist && includeTotalForm) {
-                    const includeTotalSection = document.createElement('section');
-                    includeTotalSection.className = 'am-form-section am-form-asset-total-option';
-                    includeTotalSection.innerHTML = `<div class="am-form-row am-form-row--toggle"><span class="am-form-row__label">${escapeHtml(this._t('formIncludeInAssetTotal', '计入资产总额'))}<small>${escapeHtml(this._t('formIncludeInAssetTotalHint', '关闭后不计入在役资产总额'))}</small></span><label class="am-form-toggle"><input type="checkbox" name="includeInAssetTotal" ${(existing ? existing.includeInAssetTotal !== false : true) ? 'checked' : ''}><span class="am-form-toggle__track"><span class="am-form-toggle__thumb"></span></span></label></div>`;
-                    includeTotalForm.appendChild(includeTotalSection);
-                }
                 /* v2.6.5 阶段2a：品牌 / 购买渠道 pending 新建条目（tempId → label），保存时 resolve */
                 const pendingDimensions = { brand: new Map(), channel: new Map() };
                 mask.querySelector('[data-close]').onclick = () => { void discardPendingCover(); mask.remove(); };
@@ -15901,10 +15934,13 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                                 : activeKind === 'virtualPerpetual'
                                     ? { licenseAccountLabel: value('licenseAccountLabel') || null }
                                     : { provider: value('provider') || null, expiresOn: optionalDate('expiresOn') };
-                        const dto = { kind: activeKind, name: form.elements.name.value.trim(), status: opts.wishlist ? 'wishlist' : (draft.status || (existing ? existing.status : 'active')), currency: currency, categoryId: form.elements.categoryId ? form.elements.categoryId.value : (existing ? existing.categoryId : null), tagIds: tagIds, cover: persistedCover, notes: form.elements.notes ? form.elements.notes.value || '' : (existing ? (existing.notes || '') : ''), brandId: brandId, channelId: channelId, includeInAssetTotal: form.elements.includeInAssetTotal ? !!form.elements.includeInAssetTotal.checked : (existing ? existing.includeInAssetTotal !== false : true) };
+                        const dto = { kind: activeKind, name: form.elements.name.value.trim(), status: opts.wishlist ? 'wishlist' : (draft.status || (existing ? existing.status : 'active')), currency: currency, categoryId: form.elements.categoryId ? form.elements.categoryId.value : (existing ? existing.categoryId : null), tagIds: tagIds, cover: persistedCover, notes: form.elements.notes ? form.elements.notes.value || '' : (existing ? (existing.notes || '') : ''), brandId: brandId, channelId: channelId };
+                        if (!opts.wishlist) {
+                            const totalChoice = Array.from(form.querySelectorAll('[name="includeInAssetTotal"]')).find(control => control.checked);
+                            dto.includeInAssetTotal = totalChoice ? totalChoice.value === 'true' : draft.includeInAssetTotal !== false;
+                        }
                         if (!existing) dto.id = formAssetId;
                         if (opts.wishlist) {
-                            delete dto.includeInAssetTotal;
                             dto.wishlist = { expectedAmountMinor: amount, reason: '' };
                         }
                         else { dto.acquiredOn = form.elements.acquiredOn ? form.elements.acquiredOn.value : todayISO(); dto.statusChangedOn = dto.status === 'retired' ? (value('retiredDate') || todayISO()) : dto.acquiredOn; dto.details = baseDetails; }
@@ -15976,7 +16012,7 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                                 const subPlan = this._planSubscriptionEdit(existing, form, currency, subOriginals);
                                 await this.updateAsset(existing.id, dto);
                                 await this._applySubscriptionEditPlan(existing, subPlan);
-                            } else if ((activeKind === FORMAL_ASSET_KIND.VIRTUAL_PERPETUAL || activeKind === FORMAL_ASSET_KIND.PREPAID_AMOUNT || activeKind === FORMAL_ASSET_KIND.PREPAID_COUNT)
+                            } else if ((activeKind === FORMAL_ASSET_KIND.PHYSICAL || activeKind === FORMAL_ASSET_KIND.VIRTUAL_PERPETUAL || activeKind === FORMAL_ASSET_KIND.PREPAID_AMOUNT || activeKind === FORMAL_ASSET_KIND.PREPAID_COUNT)
                                 && previousStatus !== 'wishlist' && previousStatus !== dto.status
                                 && (dto.status === 'retired' || dto.status === 'active')) {
                                 // v2.7.1：买断/预付表单状态切换走域事务——退役（可自选退役日期）/
@@ -16066,14 +16102,31 @@ const opts = options || {}; const existing = opts.asset || null; const sourceWis
                     const form = mask.querySelector('form');
                     ['currency', 'amount', 'acquiredOn', 'warrantyEndsOn', 'costGoalDaily', 'costGoalEndsOn', 'retiredDate', 'salePrice', 'planName', 'accountLabel', 'formalPlanCycle', 'provider', 'expiresOn', 'licenseAccountLabel', 'openingCount', 'initialAmount', 'periodEnd'].forEach(name => { const c = form.querySelector('[name="' + name + '"]'); if (c && c.type !== 'checkbox') draft[name] = c.value; });
                     ['warrantyEnabled', 'costGoalEnabled', 'autoRenew'].forEach(name => { const c = form.querySelector('[name="' + name + '"]'); if (c) draft[name] = c.checked; });
+                    const totalChoice = Array.from(form.querySelectorAll('[name="includeInAssetTotal"]')).find(control => control.checked);
+                    if (totalChoice) draft.includeInAssetTotal = totalChoice.value === 'true';
                     kindDrafts[activeKind] = Object.assign({}, kindDrafts[activeKind], { warrantyEnabled: warrantyEnables, costGoalEnabled: targetDailyEnables, formalPlanCycle: (form.querySelector('[name="formalPlanCycle"]') || {}).value, autoRenew: !!(form.querySelector('[name="autoRenew"]') || {}).checked, accountLabel: (form.querySelector('[name="accountLabel"]') || {}).value, licenseAccountLabel: (form.querySelector('[name="licenseAccountLabel"]') || {}).value });
                     render(button.dataset.switchKind);
                 }; });
+                if (!opts.wishlist && !kindBody.querySelector('[data-asset-total-record]')) {
+                    const row = document.createElement('div');
+                    row.className = 'am-form-row am-form-card__head am-form-row--between am-asset-total-record';
+                    row.setAttribute('data-asset-total-record', '');
+                    row.innerHTML = `<span class="am-form-row__label">${escapeHtml(this._t('formAssetTotalRecord', '总资产记录'))}</span><span class="am-asset-total-record__options"><label class="am-asset-total-record__option"><input type="radio" name="includeInAssetTotal" value="true" ${draft.includeInAssetTotal !== false ? 'checked' : ''}><span>${escapeHtml(this._t('formAssetTotalInclude', '计入'))}</span></label><label class="am-asset-total-record__option"><input type="radio" name="includeInAssetTotal" value="false" ${draft.includeInAssetTotal === false ? 'checked' : ''}><span>${escapeHtml(this._t('formAssetTotalExclude', '不计入'))}</span></label></span>`;
+                    const statusRow = kindBody.querySelector('[data-status-row]');
+                    const statusHeader = statusRow && statusRow.parentNode;
+                    if (statusHeader && statusHeader.parentNode) statusHeader.parentNode.insertBefore(row, statusHeader.nextSibling);
+                    else kindBody.appendChild(row);
+                }
+                kindBody.querySelectorAll('[name="includeInAssetTotal"]').forEach(control => {
+                    control.onchange = () => { if (control.checked) draft.includeInAssetTotal = control.value === 'true'; };
+                });
                 const statusRow = kindBody.querySelector('[data-status-row]');
                 if (statusRow) {
                     statusRow.querySelectorAll('[data-status-pill]').forEach(button => { button.onclick = () => {
                     const form = mask.querySelector('form');
                         ['retiredDate', 'salePrice'].forEach(name => { const c = form.querySelector('[name="' + name + '"]'); if (c) draft[name] = c.value; });
+                        const totalChoice = Array.from(form.querySelectorAll('[name="includeInAssetTotal"]')).find(control => control.checked);
+                        if (totalChoice) draft.includeInAssetTotal = totalChoice.value === 'true';
                         draft.status = button.dataset.statusPill;
                         render(activeKind);
                     }; });
@@ -16746,13 +16799,7 @@ openMaintenanceSheet(id, preferredHost) { return this.openFormalWorkflowDialog(i
         const upper = ceiling && ceiling < today ? ceiling : today;
         const computeDefaultDates = (cycle) => {
             if (later) {
-                let startDate = subtractBillingCycle(later.startDate, cycle);
-                if (!startDate) return { startDate: '', endDate: '' };
-                if (floor && startDate < floor) startDate = floor;
-                if (startDate > upper) return { startDate: '', endDate: '' }; // 空档里放不下一期（如整段在今天之后）
-                let endDate = getSubscriptionPeriodEnd(startDate, cycle) || startDate;
-                if (endDate > upper) endDate = upper;
-                return { startDate: startDate, endDate: endDate };
+                return getSubscriptionBackfillDefaultDates(later.startDate, cycle, floor, upper);
             }
             if (earlier) {
                 const startDate = addBusinessDays(earlier.endDate, 1);

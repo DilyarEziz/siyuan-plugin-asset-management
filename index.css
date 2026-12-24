@@ -6142,6 +6142,7 @@
     gap: 10px;
     padding: 0 0 calc(16px + env(safe-area-inset-bottom, 0px));
 }
+.am-wishpool-page__list--pool { gap: 8px; }
 
 .b3-theme-dark .am-wishpool-page__back,
 [data-theme-mode="dark"] .am-wishpool-page__back {
@@ -6165,6 +6166,17 @@
     -webkit-backdrop-filter: blur(18px) saturate(160%);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68), 0 8px 20px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
+.am-wishlist-card.am-wishlist-card--pool {
+    margin: 0;
+    padding: 10px;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.045);
+}
+.am-wishlist-card--pool .am-asset-item__top { gap: 8px; }
+.am-wishlist-card--pool .am-asset-item__cover { flex-basis: 48px; width: 48px; height: 48px; }
+.am-wishlist-card--pool .am-asset-item__main { gap: 3px; }
+.am-wishlist-card--pool .am-asset-item__divider { margin: 4px 0; }
+.am-wishlist-card--pool .am-wishpool__bottom { min-height: 24px; }
 .am-wishlist-card__top {
     display: flex;
     align-items: flex-start;
@@ -6333,7 +6345,8 @@
 
 /* ===== v0.18 阶段2：种草池三子 Tab 分段选择器（液态玻璃胶囊） ===== */
 .am-wishlist-subtab {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: stretch;
     gap: 4px;
     margin: 0 0 12px;
@@ -6346,10 +6359,16 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 .am-wishlist-subtab__pill {
-    flex: 1;
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: 4px;
+    row-gap: 1px;
     min-width: 0;
     min-height: 38px;
-    padding: 6px 8px;
+    padding: 6px 4px;
     border: 0;
     border-radius: 10px;
     background: transparent;
@@ -6358,8 +6377,20 @@
     font: inherit;
     font-size: 13px;
     font-weight: 500;
-    white-space: nowrap;
+    line-height: 1.2;
+    text-align: center;
     transition: color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.am-wishlist-subtab__label,
+.am-wishlist-subtab__count {
+    display: inline-block;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+.am-wishlist-subtab__count {
+    font-size: 0.94em;
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
 }
 .am-wishlist-subtab__pill:hover:not(.am-wishlist-subtab__pill--active) {
     color: var(--b3-theme-on-surface, #333);
@@ -6371,9 +6402,17 @@
     font-weight: 600;
     box-shadow: 0 2px 8px color-mix(in srgb, var(--am-blue) 28%, transparent);
 }
+.am-wishlist-subtab__pill--active .am-wishlist-subtab__count { color: #fff; }
 .am-wishlist-subtab__pill:focus-visible {
     outline: 2px solid var(--b3-theme-primary);
     outline-offset: 2px;
+}
+@media (max-width: 520px) {
+    .am-wishlist-subtab { gap: 2px; padding: 3px; }
+    .am-wishlist-subtab__pill { column-gap: 3px; min-height: 38px; padding: 5px 2px; font-size: 12px; }
+}
+@media (max-width: 360px) {
+    .am-wishlist-subtab__pill { column-gap: 2px; padding-right: 1px; padding-left: 1px; font-size: 11px; }
 }
 
 /* ===== v0.18 阶段2：种草历史卡片（已购买 / 已拔草） ===== */
@@ -6734,12 +6773,36 @@
     color: var(--b3-theme-on-surface, #333);
     font-size: 12px;
     width: 100%;
+    flex: 1 1 auto;
     min-width: 0;
     padding: 0;
 }
 .am-search-box__input::placeholder {
     color: var(--b3-theme-on-surface-light, #999);
 }
+.am-search-box__clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin: 0 -4px 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--b3-theme-on-surface-light, #999);
+    font: inherit;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+.am-search-box__clear:hover {
+    background: color-mix(in srgb, var(--am-blue) 12%, transparent);
+    color: var(--am-blue);
+}
+.am-search-box__clear[hidden] { display: none; }
 
 /* 视图切换按钮 */
 .am-view-toggle {
@@ -12841,6 +12904,52 @@
 .am-wishpool__actions .am-wish-heartbeat-pill { margin-right: auto; }
 /* 底部行与原列表卡片节奏一致 */
 .am-wishpool__bottom { gap: 8px; flex-wrap: wrap; }
+.am-asset-total-record {
+    min-height: 42px;
+    margin: 4px 0 0;
+    padding: 0;
+}
+.am-asset-total-record__options {
+    display: inline-flex;
+    flex: 0 0 auto;
+    gap: 4px;
+    padding: 3px;
+    border: 1px solid color-mix(in srgb, var(--am-blue) 14%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--am-blue) 4%, var(--b3-theme-surface));
+}
+.am-asset-total-record__option { position: relative; display: inline-flex; cursor: pointer; }
+.am-asset-total-record__option input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+}
+.am-asset-total-record__option span {
+    display: inline-flex;
+    min-width: 48px;
+    min-height: 30px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+    border-radius: 999px;
+    color: var(--b3-text-color-secondary, var(--am-fg-3));
+    font-size: 12px;
+    font-weight: 500;
+    transition: color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.am-asset-total-record__option input:checked + span {
+    background: var(--am-blue);
+    color: #fff;
+    font-weight: 650;
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--am-blue) 24%, transparent);
+}
+.am-asset-total-record__option input:focus-visible + span { outline: 2px solid var(--b3-theme-primary); outline-offset: 2px; }
+.b3-theme-dark .am-asset-total-record__options,
+[data-theme-mode="dark"] .am-asset-total-record__options {
+    background: color-mix(in srgb, var(--am-blue) 8%, var(--b3-theme-surface));
+}
 
 /* v2.4.2 修订（hotfix 4）：详情卡心动值 section 下的「心动记录」紧凑展示。
    位置在进度条/撤销 pill 之间，仅 count>0 时渲染；标题 + N 行 MM-DD HH:MM，每行 18px 高；
@@ -12955,7 +13064,6 @@
 
 /* 详情卡心动值 section 布局（section 壳与价格趋势同源 .am-product-section） */
 .am-wish-heartbeat-body { display: flex; align-items: center; gap: 12px; }
-.am-wish-heartbeat-emoji { flex: 0 0 auto; font-size: 34px; line-height: 1; }
 .am-wish-heartbeat-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .am-wish-heartbeat-stage { font-size: 13px; font-weight: 600; color: var(--am-fg); }
 .am-wish-heartbeat-count {
@@ -12988,7 +13096,6 @@
 .am-wish-heartbeat-undo { font-size: 11px; }
 /* 达标（开花）态：阶段文案染主题色 + emoji 粉色微光 */
 .am-wish-heartbeat-section.is-ready .am-wish-heartbeat-stage { color: var(--am-blue); }
-.am-wish-heartbeat-section.is-ready .am-wish-heartbeat-emoji { filter: drop-shadow(0 2px 6px rgba(255, 154, 190, 0.55)); }
 
 /* +1 上浮动画：挂稳定容器（dock/modal/overlay root 均已定位），点击坐标绝对定位，
    上浮 ~24px 渐隐 ~700ms，animationend 后 JS remove */
@@ -14041,6 +14148,12 @@
    （分割线 margin 4/6 → 8/8，上下对称呼吸）。均限定列表卡，矩阵卡间距/行距不受影响。 */
 .am-asset-item.am-formal-card .am-asset-item__main { gap: 6px; }
 .am-asset-item.am-formal-card .am-asset-item__divider { margin: 8px 0 8px; }
+.am-asset-item.am-formal-card.am-wishlist-card--pool { padding: 8px 10px; }
+.am-asset-item.am-formal-card.am-wishlist-card--pool .am-asset-item__top { gap: 8px; }
+.am-asset-item.am-formal-card.am-wishlist-card--pool .am-asset-item__cover { flex-basis: 44px; width: 44px; height: 44px; }
+.am-asset-item.am-formal-card.am-wishlist-card--pool .am-asset-item__main { gap: 3px; }
+.am-asset-item.am-formal-card.am-wishlist-card--pool .am-asset-item__divider { margin: 4px 0; }
+.am-asset-item.am-formal-card.am-wishlist-card--pool .am-wishpool__bottom { min-height: 0; }
 .am-asset-grid .am-asset-matrix.am-formal-card { padding: 12px 14px 10px; }
 .am-asset-item__bottom-right { flex: 0 0 auto; text-align: right; }
 
@@ -15780,7 +15893,7 @@
 .am-asset-grid .am-asset-matrix .am-asset-item__chips-tags { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .am-asset-grid .am-asset-matrix .am-asset-item__chips .am-card-badge { margin-left: 0; }
 .am-asset-grid .am-asset-matrix .am-asset-item__chips .am-asset-tag { flex: 0 0 auto; }
-/* 可选操作行（目标日均 / 续订）：贴在分隔线之上；没有操作时高度为 0。 */
+/* 目标日均 / 不再续订留在分隔线上方，空行仍负责贴底对齐。 */
 .am-asset-grid .am-asset-matrix .am-asset-item__actions {
     display: flex;
     flex-wrap: wrap;
@@ -15790,8 +15903,42 @@
     padding-top: 8px;
 }
 .am-asset-grid .am-asset-matrix .am-asset-item__actions .am-card-renew { flex: 1 1 auto; }
-/* 日均线：贴底，单行。 */
-.am-asset-grid .am-asset-matrix .am-asset-item__bottom { display: block; }
+/* 矩阵底部：左侧日均数值可省略，右侧续订按钮靠右，同行卡片统一最小高度。 */
+.am-asset-grid .am-asset-matrix .am-asset-item__bottom {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    min-height: 26px;
+    min-width: 0;
+}
+.am-asset-grid .am-asset-matrix .am-asset-item__bottom > .am-asset-item__daily {
+    flex: 1 1 0;
+    width: auto;
+}
+.am-asset-grid .am-asset-matrix .am-asset-item__bottom > .am-card-renew {
+    align-self: center;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    max-width: 60%;
+    padding: 4px 7px;
+    line-height: 1.2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+/* 窄侧栏按卡片实际可用宽度适配，日均标签和数值上下排列，按钮仍在右侧。 */
+@container (max-width: 135px) {
+    .am-asset-grid .am-asset-matrix .am-asset-item__bottom > .am-asset-item__daily {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 1px;
+    }
+    .am-asset-grid .am-asset-matrix .am-asset-item__bottom > .am-card-renew {
+        padding: 4px 3px;
+        font-size: 10px;
+    }
+}
 
 /* ---------- 3. 列表 / 矩阵卡底部：「标签 + 数值」统一结构 ---------- */
 .am-asset-item__daily {
@@ -15825,3 +15972,64 @@
 .am-asset-list[data-cols="2"] > .am-asset-item .am-asset-item__bottom { flex: 0 0 auto; }
 .am-asset-list[data-cols="2"] > .am-asset-item .am-asset-item__bottom { min-height: var(--am-list-footer-h); align-items: center; }
 .am-asset-list[data-cols="2"] .am-card-renew { box-sizing: border-box; height: var(--am-list-footer-h); padding-top: 0; padding-bottom: 0; }
+
+/* Asset status and kind selectors share the same segmented control as total recording. */
+.am-edit-sheet.am-form-shell .am-form-segmented,
+.am-edit-sheet.am-form-shell .am-asset-total-record__options {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    padding: 3px;
+    border: 1px solid color-mix(in srgb, var(--am-blue) 14%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--am-blue) 4%, var(--b3-theme-surface));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+.am-edit-sheet.am-form-shell .am-form-segmented .am-type-pill,
+.am-edit-sheet.am-form-shell .am-asset-total-record__option span {
+    display: inline-flex;
+    min-width: 48px;
+    min-height: 30px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--b3-text-color-secondary, var(--am-fg-3));
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+    transition: color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.am-edit-sheet.am-form-shell .am-form-segmented .am-type-pill[aria-pressed="true"],
+.am-edit-sheet.am-form-shell .am-asset-total-record__option input:checked + span {
+    border: 0;
+    background: var(--am-blue);
+    color: #fff;
+    font-weight: 650;
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--am-blue) 24%, transparent);
+}
+.am-edit-sheet.am-form-shell .am-form-segmented .am-type-pill:focus-visible,
+.am-edit-sheet.am-form-shell .am-asset-total-record__option input:focus-visible + span {
+    outline: 2px solid var(--b3-theme-primary);
+    outline-offset: 2px;
+}
+[data-theme-mode="dark"] .am-edit-sheet.am-form-shell .am-form-segmented,
+[data-theme-mode="dark"] .am-edit-sheet.am-form-shell .am-asset-total-record__options,
+.b3-theme-dark .am-edit-sheet.am-form-shell .am-form-segmented,
+.b3-theme-dark .am-edit-sheet.am-form-shell .am-asset-total-record__options {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.am-edit-sheet.am-form-shell.am-physical-sheet .am-form-card .am-form-segmented .am-type-pill[aria-pressed="true"] {
+    border: 0;
+    background: var(--am-blue);
+    color: #fff;
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--am-blue) 24%, transparent);
+}

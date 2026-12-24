@@ -61,7 +61,7 @@ const { createHarness } = require('./formal-workflow-harness');
 const {
     newFormalV2Asset, normalizeSubscriptionPeriodRecord, normalizeFinancialRecord,
     projectFormalSubscription, projectFormalFinancials, validateFinancialReplacementChain,
-    getSubscriptionPeriodEnd, subtractBillingCycle,
+    getSubscriptionPeriodEnd, subtractBillingCycle, getSubscriptionBackfillDefaultDates,
 } = require('../api/assets');
 const { minorToMajorString } = require('../api/algorithms');
 
@@ -627,6 +627,27 @@ const domainFingerprint = state => JSON.stringify([
         assert.equal(subtractBillingCycle('2026-03-31', 'monthly'), '2026-02-28', 'month end clamps to the shorter month');
         assert.equal(subtractBillingCycle('2024-03-31', 'yearly'), '2023-03-31');
         assert.equal(subtractBillingCycle('2025-03-31', 'yearly'), '2024-03-31', 'leap-year February keeps the 31st when the target month is long enough');
+        const nonLeapMonthEnd = getSubscriptionBackfillDefaultDates('2026-03-29', 'monthly', '2026-02-01', '2026-03-28');
+        assert.deepEqual(nonLeapMonthEnd, { startDate: '2026-02-28', endDate: '2026-03-28' },
+            'non-leap month-end backfill ends immediately before the following period even when the start was clamped');
+        assert.equal(addDays(nonLeapMonthEnd.endDate, 1), '2026-03-29',
+            'the inclusive default end is contiguous with the following period start');
+        const leapMonthEnd = getSubscriptionBackfillDefaultDates('2024-03-31', 'monthly', '2024-02-01', '2024-03-30');
+        assert.deepEqual(leapMonthEnd, { startDate: '2024-02-29', endDate: '2024-03-30' },
+            'leap-year month-end backfill retains February 29 and closes on March 30');
+        assert.equal(addDays(leapMonthEnd.endDate, 1), '2024-03-31',
+            'leap-year inclusive end meets the next period without a gap or overlap');
+        const yearBoundary = getSubscriptionBackfillDefaultDates('2025-01-31', 'monthly', '2024-12-01', '2025-01-30');
+        assert.deepEqual(yearBoundary, { startDate: '2024-12-31', endDate: '2025-01-30' },
+            'month-end backfill crossing the year boundary preserves the following period boundary');
+        assert.equal(addDays(yearBoundary.endDate, 1), '2025-01-31',
+            'year-boundary inclusive end is exactly the previous day');
+        assert.deepEqual(getSubscriptionBackfillDefaultDates('2024-02-29', 'yearly'),
+            { startDate: '2023-02-28', endDate: '2024-02-28' }, 'a yearly period before leap day includes February 28');
+        assert.deepEqual(getSubscriptionBackfillDefaultDates('2026-03-31', 'monthly', '2026-03-10', '2026-03-24'),
+            { startDate: '2026-03-10', endDate: '2026-03-24' }, 'both the gap floor and today constrain the default');
+        assert.deepEqual(getSubscriptionBackfillDefaultDates('2026-03-31', 'monthly', '2026-03-25', '2026-03-24'),
+            { startDate: '', endDate: '' }, 'no historical day is available in a future gap');
         // 不重叠性质：往前推一周期后的整期，结束日严格早于原日期（任何月份 / 周期）。
         for (const cycle of ['monthly', 'quarterly', 'halfYearly', 'yearly']) {
             for (const day of ['2026-01-31', '2026-02-28', '2026-03-31', '2026-05-31', '2026-08-04', '2026-11-01', '2026-12-31']) {
@@ -654,7 +675,7 @@ const domainFingerprint = state => JSON.stringify([
         assert.equal(backfillForm.querySelector('[name="startDate"]').value, expectedStart,
             'backfill start date defaults to one cycle before the earliest period');
         const defaultEnd = backfillForm.querySelector('[name="endDate"]').value;
-        assert.equal(defaultEnd, getSubscriptionPeriodEnd(expectedStart, 'yearly'), 'backfill end date spans one cycle from the default start');
+        assert.equal(defaultEnd, addDays(fixture.periodA.startDate, -1), 'the yearly backfill ends immediately before A, including leap-day boundaries');
         assert.ok(defaultEnd < fixture.periodA.startDate, 'default backfill period never overlaps the earliest period');
         assert.equal(backfillForm.querySelector('[name="amount"]').value, minorToMajorString(3000, 'CNY'),
             'backfill amount defaults to the earliest payment amount');
@@ -950,8 +971,11 @@ const domainFingerprint = state => JSON.stringify([
         assert.equal(endCell.getAttribute('data-am-min'), monthBeforeD, 'end picker floor follows the start date');
 
         // 在空档里往前调开始日：一整月放得下 → 按周期推算；放不下（跨过后一期）→ 钳制在后一期开始日的前一天。
+        pick(startInput, dateKeyOffset(-302));
+        assert.equal(endInput.value, getSubscriptionPeriodEnd(dateKeyOffset(-302), 'monthly'), 'a full monthly period from the new start is kept');
         pick(startInput, dateKeyOffset(-300));
-        assert.equal(endInput.value, getSubscriptionPeriodEnd(dateKeyOffset(-300), 'monthly'), 'a full monthly period from the new start is kept');
+        const monthEnd = getSubscriptionPeriodEnd(dateKeyOffset(-300), 'monthly');
+        assert.equal(endInput.value, monthEnd > gapCeiling ? gapCeiling : monthEnd, 'a 30-day window clips only months that would overrun it');
         assert.ok(endInput.value <= gapCeiling, 'the end stays inside the gap');
         pick(startInput, dateKeyOffset(-280));
         assert.equal(endInput.value, gapCeiling, 'the end is clamped to the gap ceiling when the period would cross it');
